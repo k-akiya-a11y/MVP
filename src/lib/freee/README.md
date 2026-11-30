@@ -9,7 +9,7 @@ freee会計API のクライアント（読み取り）とトークン管理、�
 | `tokens.ts` | アクセストークンを得る唯一の入口。更新は DB のロック（所有者と期限）を取った処理だけが行う |
 | `token-store.ts` | トークンの保存先（Vault。service_role の関数だけ） |
 | `sync.ts` | freee の応答 → マスタの写し・過去仕訳の行への変換と、月単位の進め方 |
-| `run.ts` | 1顧客分の同期（マスタ → 過去仕訳）と実行記録 |
+| `run.ts` | 1顧客分の同期（マスタ → 口座明細 → 過去仕訳）と実行記録 |
 | `page-load.ts`・`admin.ts` | 「freee 連携」画面のデータと、管理者の判定 |
 
-DB は `supabase/migrations/20261125000100_freee_connections.sql`。テストは `tests/unit/freee-*.test.ts`（偽の freee）と `tests/db/freee-connections.test.ts`。本物の freee（テスト事業所）での確認は未実施。
+DB は `supabase/migrations/20261125000100_freee_connections.sql` と `20261130000100_freee_wallet_txns.sql`（口座明細の取込）。テストは `tests/unit/freee-*.test.ts`（偽の freee）と `tests/db/freee-connections.test.ts`。本物の freee（テスト事業所）での確認は未実施。

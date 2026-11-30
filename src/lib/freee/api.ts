@@ -96,6 +96,9 @@ const walletTxnSchema = z.object({
   walletable_type: z.enum(["bank_account", "credit_card", "wallet"]),
   walletable_id: id,
   description: z.string().nullable().optional(),
+  // 未決済額（freee で取引に登録されていない残り）。0 なら登録済み。無い・壊れているときは取り込まない（sync.ts）
+  due_amount: yen.nullable().optional(),
+  balance: yen.nullable().optional(),
 });
 const walletTxnsSchema = z.object({ wallet_txns: z.array(walletTxnSchema) });
 

@@ -8,9 +8,11 @@ import {
   FreeeSyncStuckError,
   syncFreeeMasters,
   syncFreeePastEntries,
+  syncFreeeWalletTxns,
   type FreeeSyncStore,
   type MasterRow,
   type PastEntryRow,
+  type WalletTxnRow,
 } from "./sync";
 import { FreeeTokenStoreError, supabaseFreeeTokenStore } from "./token-store";
 import {
@@ -70,6 +72,53 @@ export function supabaseFreeeSyncStore(service: SupabaseClient): FreeeSyncStore 
       const r = z.array(z.object({ upserted: z.number().int(), made_unavailable: z.number().int() })).length(1).parse(data)[0]!;
       return { upserted: r.upserted, madeUnavailable: r.made_unavailable };
     },
+    async saveWalletables(customerId, rows) {
+      const { error } = await service.rpc("save_freee_walletables", { p_customer_id: customerId, p_rows: rows });
+      if (error) throw new FreeeSyncStoreError(`freee の口座の一覧の保存に失敗しました${codeOf(error)}`);
+    },
+    async loadSyncWallets(customerId) {
+      const { data, error } = await service
+        .from("wallets")
+        .select("id, kind, freee_walletable_id, freee_synced_until")
+        .eq("customer_id", customerId)
+        .eq("freee_sync_enabled", true)
+        .order("id");
+      if (error) throw new FreeeSyncStoreError(`取込の対象の口座を読めませんでした${codeOf(error)}`);
+      return z
+        .array(
+          z.object({
+            id: z.string(),
+            kind: z.enum(["bank_account", "credit_card", "wallet"]),
+            freee_walletable_id: z.union([z.number(), z.string().regex(/^\d+$/)]).transform(Number).pipe(z.number().int().positive().safe()),
+            freee_synced_until: z.string().nullable(),
+          }),
+        )
+        .parse(data)
+        .map((w) => ({ walletId: w.id, kind: w.kind, freeeWalletableId: w.freee_walletable_id, syncedUntil: w.freee_synced_until }));
+    },
+    async importWalletTxns(customerId, walletId, rows: WalletTxnRow[], syncedUntil) {
+      const { data, error } = await service.rpc("import_freee_wallet_txns", {
+        p_customer_id: customerId,
+        p_wallet_id: walletId,
+        p_rows: rows,
+        p_synced_until: syncedUntil,
+      });
+      if (error) throw new FreeeSyncStoreError(`口座明細の取込に失敗しました${codeOf(error)}`);
+      const r = z
+        .array(
+          z.object({
+            inserted_count: z.number().int().nonnegative(),
+            skipped_duplicate_count: z.number().int().nonnegative(),
+            suspected_duplicate_count: z.number().int().nonnegative(),
+          }),
+        )
+        .length(1)
+        .parse(data)[0]!;
+      if (r.inserted_count + r.skipped_duplicate_count + r.suspected_duplicate_count !== rows.length) {
+        throw new FreeeSyncStoreError("口座明細の取込の件数が合いません");
+      }
+      return { inserted: r.inserted_count, skipped: r.skipped_duplicate_count, suspected: r.suspected_duplicate_count };
+    },
     async loadPastEntryState(customerId) {
       const { data, error } = await service
         .from("freee_sync_state")
@@ -125,7 +174,7 @@ export function supabaseFreeeSyncStore(service: SupabaseClient): FreeeSyncStore 
   };
 }
 
-type RunKind = "masters" | "past_entries";
+type RunKind = "masters" | "wallet_txns" | "past_entries";
 
 async function startRun(service: SupabaseClient, customerId: string, kind: RunKind, startedBy: string | null) {
   const { data, error } = await service
@@ -198,15 +247,17 @@ export async function runFreeeSync(customerId: string, deps: FreeeSyncDeps, star
 
   const results: Record<RunKind, { status: "completed" | "failed"; counts: Record<string, unknown>; error?: string }> = {
     masters: { status: "failed", counts: {}, error: "未実行" },
+    wallet_txns: { status: "failed", counts: {}, error: "未実行" },
     past_entries: { status: "failed", counts: {}, error: "未実行" },
   };
 
-  for (const kind of ["masters", "past_entries"] as const) {
-    if (kind === "past_entries" && results.masters.status !== "completed") {
-      results.past_entries = { status: "failed", counts: {}, error: "マスタの同期が終わらなかったため、過去仕訳は取り込みませんでした" };
+  // 毎日の明細（wallet_txns）を、過去仕訳の初回取込（24か月分）より先に取り込む（呼出しの予算を取られないように）
+  for (const kind of ["masters", "wallet_txns", "past_entries"] as const) {
+    if (kind !== "masters" && results.masters.status !== "completed") {
+      results[kind] = { status: "failed", counts: {}, error: "マスタの同期が終わらなかったため、取り込みませんでした" };
       const runId = await runLog.start(customerId, kind, startedBy);
-      await runLog.finish(runId, { ...results.past_entries, apiCalls: 0 });
-      break;
+      await runLog.finish(runId, { ...results[kind], apiCalls: 0 });
+      continue;
     }
     const runId = await runLog.start(customerId, kind, startedBy);
     const before = counter.calls;
@@ -216,9 +267,13 @@ export async function runFreeeSync(customerId: string, deps: FreeeSyncDeps, star
           ? await withToken((token, companyId) =>
               syncFreeeMasters({ customerId, companyId, accessToken: token, api, store: syncStore }),
             )
-          : await withToken((token, companyId) =>
-              syncFreeePastEntries({ customerId, companyId, accessToken: token, api, store: syncStore, today: deps.today }),
-            );
+          : kind === "wallet_txns"
+            ? await withToken((token, companyId) =>
+                syncFreeeWalletTxns({ customerId, companyId, accessToken: token, api, store: syncStore, today: deps.today }),
+              )
+            : await withToken((token, companyId) =>
+                syncFreeePastEntries({ customerId, companyId, accessToken: token, api, store: syncStore, today: deps.today }),
+              );
       results[kind] = { status: "completed", counts };
     } catch (error) {
       // 失敗の説明は固定の文言だけ（外部のエラー文は記録・画面に出さない）

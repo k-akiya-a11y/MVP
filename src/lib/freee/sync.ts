@@ -207,8 +207,32 @@ export function planPastEntryRange(state: PastEntryState, today: string): { from
   return { from, until: thisMonth, nextMonth: from };
 }
 
+export type WalletableRow = { id: number; name: string; type: "bank_account" | "credit_card" | "wallet" };
+export type SyncWallet = {
+  walletId: string;
+  kind: "bank_account" | "credit_card" | "wallet";
+  freeeWalletableId: number;
+  syncedUntil: string | null;
+};
+export type WalletTxnRow = {
+  freee_wallet_txn_id: number;
+  txn_date: string;
+  amount: number;
+  direction: "income" | "expense";
+  description: string;
+  balance: number | null;
+};
+
 export type FreeeSyncStore = {
   syncMasters(customerId: string, rows: MasterRow[]): Promise<{ upserted: number; madeUnavailable: number }>;
+  saveWalletables(customerId: string, rows: WalletableRow[]): Promise<void>;
+  loadSyncWallets(customerId: string): Promise<SyncWallet[]>;
+  importWalletTxns(
+    customerId: string,
+    walletId: string,
+    rows: WalletTxnRow[],
+    syncedUntil: string,
+  ): Promise<{ inserted: number; skipped: number; suspected: number }>;
   loadPastEntryState(customerId: string): Promise<PastEntryState & { mastersSyncedAt: string | null }>;
   loadPartnerNames(customerId: string): Promise<Map<number, string>>;
   applyPastEntries(
@@ -226,11 +250,17 @@ export async function syncFreeeMasters(args: {
   store: FreeeSyncStore;
 }) {
   const masters = await args.api.masters(args.accessToken, args.companyId);
+  const walletables = await args.api.walletables(args.accessToken, args.companyId);
   const rows = masterRows(masters);
   const result = await args.store.syncMasters(args.customerId, rows);
+  // 口座の一覧の写し（口座の対応付けの候補と、種類の照合に使う）
+  await args.store.saveWalletables(
+    args.customerId,
+    walletables.map((w) => ({ id: w.id, name: w.name, type: w.type })),
+  );
   const byKind: Record<string, number> = {};
   for (const r of rows) byKind[r.kind] = (byKind[r.kind] ?? 0) + 1;
-  return { ...byKind, upserted: result.upserted, unavailable: result.madeUnavailable };
+  return { ...byKind, walletables: walletables.length, upserted: result.upserted, unavailable: result.madeUnavailable };
 }
 
 /**
@@ -290,4 +320,113 @@ export async function syncFreeePastEntries(args: {
     month = next;
   }
   return { ...total, done: month > range.until, stoppedByCallLimit: false, nextMonth: month > range.until ? null : month };
+}
+
+// ---- 口座明細（wallet_txns）の取込 ----
+
+/** 初回に取り込む日数（直近）と、2回目以降に前回の終わりから読み直す日数（freee に後から入った明細を拾う） */
+export const WALLET_TXN_INITIAL_DAYS = 90;
+export const WALLET_TXN_OVERLAP_DAYS = 14;
+
+export function addDays(day: string, n: number): string {
+  const [y, m, d] = day.split("-").map(Number) as [number, number, number];
+  const t = new Date(Date.UTC(y, m - 1, d + n));
+  return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`;
+}
+
+/** 今回読む期間。初回は直近90日、以降は前回の終わりの14日前から今日まで */
+export function walletTxnWindow(syncedUntil: string | null, today: string): { from: string; to: string } {
+  const from = syncedUntil ? addDays(syncedUntil, -WALLET_TXN_OVERLAP_DAYS) : addDays(today, -(WALLET_TXN_INITIAL_DAYS - 1));
+  return { from: from > today ? today : from, to: today };
+}
+
+export type WalletTxnCounts = {
+  fetched: number;
+  candidates: number;
+  skipped_registered_in_freee: number;
+  skipped_unknown_due_amount: number;
+  skipped_zero_amount: number;
+  skipped_other_wallet: number;
+};
+
+/**
+ * freee の口座明細を、明細テーブルに入れる行にする。
+ * - 取り込むのは、freee でまだ取引に登録されていない明細だけ（未決済額 due_amount が 0 でない。設計書3章）。
+ *   登録済みのものは仕訳候補を作る必要がない。未決済額が分からないものは、登録済みかもしれないので取り込まない（数を残す）
+ * - 金額が0の明細は取引にしない（CSV と同じ）。違う口座の明細は混ぜない
+ */
+export function walletTxnRows(txns: FreeeWalletTxn[], wallet: SyncWallet): { rows: WalletTxnRow[]; counts: WalletTxnCounts } {
+  const counts: WalletTxnCounts = {
+    fetched: txns.length,
+    candidates: 0,
+    skipped_registered_in_freee: 0,
+    skipped_unknown_due_amount: 0,
+    skipped_zero_amount: 0,
+    skipped_other_wallet: 0,
+  };
+  const rows: WalletTxnRow[] = [];
+  for (const t of txns) {
+    if (t.walletable_type !== wallet.kind || t.walletable_id !== wallet.freeeWalletableId) {
+      counts.skipped_other_wallet++;
+      continue;
+    }
+    if (t.amount === 0) {
+      counts.skipped_zero_amount++;
+      continue;
+    }
+    if (t.due_amount === undefined || t.due_amount === null) {
+      counts.skipped_unknown_due_amount++;
+      continue;
+    }
+    if (t.due_amount === 0) {
+      counts.skipped_registered_in_freee++;
+      continue;
+    }
+    rows.push({
+      freee_wallet_txn_id: t.id,
+      txn_date: t.date,
+      amount: Math.abs(t.amount),
+      direction: t.entry_side,
+      description: (t.description ?? "").trim(),
+      balance: t.balance ?? null,
+    });
+  }
+  counts.candidates = rows.length;
+  return { rows, counts };
+}
+
+/**
+ * freee から取り込む設定の口座ごとに、口座明細を読んで取り込む。口座1つ分を読み終えてから書く（途中で書かない）。
+ * 呼出しの予算が尽きたら、その口座は書かずに止める。1口座も進めなければ FreeeSyncStuckError（成功扱いにしない）
+ */
+export async function syncFreeeWalletTxns(args: {
+  customerId: string;
+  companyId: number;
+  accessToken: string;
+  api: FreeeReadApi;
+  store: FreeeSyncStore;
+  today: string;
+}) {
+  const wallets = await args.store.loadSyncWallets(args.customerId);
+  const total = { wallets: wallets.length, done: 0, fetched: 0, inserted: 0, skipped: 0, suspected: 0, not_imported: 0 };
+  for (const w of wallets) {
+    const win = walletTxnWindow(w.syncedUntil, args.today);
+    let txns: FreeeWalletTxn[];
+    try {
+      txns = await args.api.walletTxns(args.accessToken, args.companyId, { type: w.kind, id: w.freeeWalletableId }, win.from, win.to);
+    } catch (error) {
+      if (!(error instanceof FreeeCallBudgetExceeded)) throw error;
+      if (total.done === 0) throw new FreeeSyncStuckError(win.from);
+      return { ...total, stoppedByCallLimit: true };
+    }
+    const { rows, counts } = walletTxnRows(txns, w);
+    const r = await args.store.importWalletTxns(args.customerId, w.walletId, rows, win.to);
+    total.done++;
+    total.fetched += counts.fetched;
+    total.not_imported += counts.fetched - counts.candidates;
+    total.inserted += r.inserted;
+    total.skipped += r.skipped;
+    total.suspected += r.suspected;
+  }
+  return { ...total, stoppedByCallLimit: false };
 }
