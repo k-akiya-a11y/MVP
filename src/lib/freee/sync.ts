@@ -230,6 +230,8 @@ export type FreeeSyncStore = {
   importWalletTxns(
     customerId: string,
     walletId: string,
+    /** 明細を読んだ freee の口座。DB がロックを取った後の設定と照合する */
+    freeeWalletableId: number,
     rows: WalletTxnRow[],
     syncedUntil: string,
   ): Promise<{ inserted: number; skipped: number; suspected: number }>;
@@ -345,13 +347,15 @@ export type WalletTxnCounts = {
   candidates: number;
   skipped_registered_in_freee: number;
   skipped_unknown_due_amount: number;
+  skipped_partially_settled: number;
   skipped_zero_amount: number;
   skipped_other_wallet: number;
 };
 
 /**
  * freee の口座明細を、明細テーブルに入れる行にする。
- * - 取り込むのは、freee でまだ取引に登録されていない明細だけ（未決済額 due_amount が 0 でない。設計書3章）。
+ * - 取り込むのは、freee でまだ取引に1円も登録されていない明細だけ（未決済額 due_amount が金額と同じ。設計書3章）。
+ *   一部だけ登録された明細（0 < 未決済額 < 金額）は取り込まず、数を残す
  *   登録済みのものは仕訳候補を作る必要がない。未決済額が分からないものは、登録済みかもしれないので取り込まない（数を残す）
  * - 金額が0の明細は取引にしない（CSV と同じ）。違う口座の明細は混ぜない
  */
@@ -361,6 +365,7 @@ export function walletTxnRows(txns: FreeeWalletTxn[], wallet: SyncWallet): { row
     candidates: 0,
     skipped_registered_in_freee: 0,
     skipped_unknown_due_amount: 0,
+    skipped_partially_settled: 0,
     skipped_zero_amount: 0,
     skipped_other_wallet: 0,
   };
@@ -380,6 +385,12 @@ export function walletTxnRows(txns: FreeeWalletTxn[], wallet: SyncWallet): { row
     }
     if (t.due_amount === 0) {
       counts.skipped_registered_in_freee++;
+      continue;
+    }
+    // 一部だけ取引に登録された明細（未決済額が金額と違う）は、残りの分だけの仕訳候補を作ると取り違えうるので取り込まず、数を残す
+    // （freee の画面で人が処理する。未処理の明細とは区別する）
+    if (t.due_amount !== Math.abs(t.amount)) {
+      counts.skipped_partially_settled++;
       continue;
     }
     rows.push({
@@ -420,7 +431,7 @@ export async function syncFreeeWalletTxns(args: {
       return { ...total, stoppedByCallLimit: true };
     }
     const { rows, counts } = walletTxnRows(txns, w);
-    const r = await args.store.importWalletTxns(args.customerId, w.walletId, rows, win.to);
+    const r = await args.store.importWalletTxns(args.customerId, w.walletId, w.freeeWalletableId, rows, win.to);
     total.done++;
     total.fetched += counts.fetched;
     total.not_imported += counts.fetched - counts.candidates;

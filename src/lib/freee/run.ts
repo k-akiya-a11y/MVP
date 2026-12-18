@@ -96,10 +96,11 @@ export function supabaseFreeeSyncStore(service: SupabaseClient): FreeeSyncStore 
         .parse(data)
         .map((w) => ({ walletId: w.id, kind: w.kind, freeeWalletableId: w.freee_walletable_id, syncedUntil: w.freee_synced_until }));
     },
-    async importWalletTxns(customerId, walletId, rows: WalletTxnRow[], syncedUntil) {
+    async importWalletTxns(customerId, walletId, freeeWalletableId, rows: WalletTxnRow[], syncedUntil) {
       const { data, error } = await service.rpc("import_freee_wallet_txns", {
         p_customer_id: customerId,
         p_wallet_id: walletId,
+        p_freee_walletable_id: freeeWalletableId,
         p_rows: rows,
         p_synced_until: syncedUntil,
       });

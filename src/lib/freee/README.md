@@ -12,4 +12,4 @@ freee会計API のクライアント（読み取り）とトークン管理、�
 | `run.ts` | 1顧客分の同期（マスタ → 口座明細 → 過去仕訳）と実行記録 |
 | `page-load.ts`・`admin.ts` | 「freee 連携」画面のデータと、管理者の判定 |
 
-DB は `supabase/migrations/20261125000100_freee_connections.sql` と `20261130000100_freee_wallet_txns.sql`（口座明細の取込）。テストは `tests/unit/freee-*.test.ts`（偽の freee）と `tests/db/freee-connections.test.ts`。本物の freee（テスト事業所）での確認は未実施。
+DB は `supabase/migrations/20261125000100_freee_connections.sql` と `20261130000100_freee_wallet_txns.sql`（口座明細の取込。CSV の取込関数の作り直しを含む）。テストは `tests/unit/freee-*.test.ts`（偽の freee）と `tests/db/freee-connections.test.ts`。本物の freee（テスト事業所）での確認は未実施。
