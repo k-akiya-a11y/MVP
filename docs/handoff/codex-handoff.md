@@ -1,0 +1,320 @@
+# Codex への引き継ぎ資料（2026-12-18 時点）
+
+この文書は、結乃社 AI経理MVP の開発を OpenAI Codex が引き継ぐための資料です。これ1つで「何を作っているか・どこまでできたか・次に何をするか」が分かるように書いています。ルールの正本は [AGENTS.md](../../AGENTS.md)（＝CLAUDE.md）、設計の正本は [docs/design.md](../design.md) です。この資料と食い違う場合はそちらが優先します。
+
+> 状態（ブランチ・CI・件数）は 2026-12-18 時点の観測です。作業を始めるときは「2. リポジトリとブランチの状態」のコマンドで最新を確かめてください。
+
+---
+
+## 0. 最初に読む順番
+
+1. [AGENTS.md](../../AGENTS.md) … 守るルール（特に4章 Human Approval、5章 判断ログ、7章 セキュリティ）
+2. この資料 … 現状と次の作業
+3. [docs/design.md](../design.md) … 技術設計（3章 freee、4章 Gmail/Drive、5章 顧客ルール、6章 過去仕訳、7章 確信度、8章 ログ）
+4. [docs/requirements.md](../requirements.md) … 依頼書（何を作りたいか、KPI、成功条件）
+5. [docs/development-rules.md](../development-rules.md) と [docs/completion-checklist.md](../completion-checklist.md) … 変更・検証・リリースの判定基準
+
+---
+
+## 1. プロジェクトの概要
+
+- **目的**: 経理BPO 結乃社の自社業務を AI で高生産性化する。「人が月15時間かけている1社分の経理を5時間にできるか」を実測し、**人間作業時間50%以上削減**で MVP 成功とする。
+- **基本方針**: AI は提案（JSON）を返すだけ。確信度はプログラムが計算する。freee・Gmail への書込は人の承認後に `src/lib/execution/` だけが行う。メールは下書きまで（送信 API を呼ぶコードを書かない）。
+- **機能と開発順序**: ① 明細→仕訳候補 → ⑤ 入金確認→未入金一覧 → ③ 請求データ→請求書 ＋ ④ 請求書→メール下書き → ② 証憑→仕訳候補。
+- **初回提供範囲（2026-10-24 Ken 承認）**: 「CSV取込 → 仕訳候補 → 人の確認」から段階提供する。freee 連携・⑤・③④・② は後続。これは範囲の承認で、本番公開・マージの承認ではない（[設計書末尾「Kenに決めてほしいこと」1](../design.md#kenに決めてほしいこと)）。
+- **関係者**: Ken（業務要件・リスク受容・リリース可否を判断する唯一の人）。これまでは Claude Code が実装、Codex が独立レビューを担当してきた（[development-rules.md](../development-rules.md)「役割と変更の単位」）。
+
+---
+
+## 2. リポジトリとブランチの状態
+
+リポジトリ: `k-akiya-a11y/MVP`（GitHub 上の表記。URL は大文字小文字を区別しない）
+
+### ブランチと PR
+
+| PR | ブランチ（head → base） | 状態 | 中身 |
+| --- | --- | --- | --- |
+| #1 | `claude/project-thread-gw51wd` → `main` | マージ済み（2026-10-22） | 設計書・ルール・ディレクトリの骨組み |
+| #3 | `docs/shared-development-rules` → `claude/project-thread-gw51wd` | マージ済み | 共有開発ルール・完成チェックリスト |
+| **#2** | `claude/project-thread-xd7oh4` → `main` | **Draft・未マージ**（head `3908033`、CI 緑、レビュー済み） | 機能①: データモデル・明細CSV取込・仕訳候補と確信度・承認画面・判断ログ |
+| **#4** | `fix/csv-integrity-and-proposal-hold` → `claude/project-thread-xd7oh4` | **Draft・未マージ**（head `4dd9756`、2026-11-23、CI 3ジョブ緑） | #2 の上に積んだ修正と補助機能（CSV 整合性、保留の保護、顧客ルール・文章メモの版管理画面、過去仕訳の品質確認、確認履歴・取込記録・明細一覧画面、AI 遅延結果の扱い、PG16/17 の DB・アップグレード・並行・バックアップ復元テスト） |
+
+- **最新のコードは PR #4 の `fix/csv-integrity-and-proposal-hold`** です。新しい作業はここから切ってください（または #2 → #4 のマージ後の main から）。
+- GitHub の **default branch が `claude/project-thread-gw51wd`**（初期構成のまま）になっていて、`main` ではありません。clone 直後のチェックアウトは古い骨組みです。default を `main` に変えるかは Ken の判断です。
+- PR #4 の本文は 2026-10-27 時点の記述で、11月のコミット（`a2f37db`〜`4dd9756`）は反映されていません。コミット一覧とこの資料を正としてください。
+
+### マージについて（重要）
+
+- `main` に入ると Vercel の Production が動く設定です。現在は `vercel.json` の `git.deploymentEnabled` で `main` と `fix/csv-integrity-and-proposal-hold` の自動デプロイを止め、Cron は Ken がダッシュボードで無効化しています（[docs/deployment-hold.md](../deployment-hold.md)）。
+- **PR のマージ・デプロイ・Cron 有効化・`deploymentEnabled` の解除は Ken の明示的な承認が必要**です。Codex が勝手に行わないでください。
+- 想定するマージ順: PR #2 → main、その後 PR #4 の base を main に付け替えてマージ。
+
+### 最新を確かめるコマンド
+
+```bash
+git fetch origin
+git log --oneline -5 origin/fix/csv-integrity-and-proposal-hold
+gh api 'repos/k-akiya-a11y/MVP/pulls?state=open' --jq '.[] | "\(.number) draft=\(.draft) \(.head.ref) -> \(.base.ref) \(.title)"'
+gh api repos/k-akiya-a11y/MVP/commits/$(git rev-parse origin/fix/csv-integrity-and-proposal-hold)/check-runs --jq '.check_runs[] | "\(.name) \(.conclusion)"'
+```
+
+---
+
+## 3. セットアップと実行
+
+前提: Node.js 22 以上。DB テストは Postgres 16 か 17（Docker 不要）。
+
+```bash
+git checkout fix/csv-integrity-and-proposal-hold
+npm ci --ignore-scripts
+cp .env.example .env.local     # 値は Ken から別経路で受け取る。リポジトリに入れない
+npm run lint
+npm run typecheck
+npm test                        # ユニット（外部 API はすべてモック）
+npm run build
+npm run db:test:local           # ローカルの Postgres 16 を一時起動して DB テスト（Linux/macOS の Bash 前提）
+# または: TEST_DATABASE_URL=postgres://... npm run db:apply && npm run test:db
+npm run dev                     # 実 Supabase・Google ログインが必要
+```
+
+- **2026-12-18 の確認（このブランチ `4dd9756`、Linux）**: lint・型チェック成功、ユニット 75 ファイル 1,809 件成功。DB テストは CI（PG16.15・PG17.11 の両方）で成功。
+- DB テストの仕組み: `tests/db/supabase-shim.sql`（Supabase の `auth` スキーマや `service_role` の代用）→ `supabase/migrations/*.sql` → `supabase/seed/*.sql` を空の DB に適用してから流します。**使い捨ての DB 専用**です（ロール作成・接続切断をするため、既存 DB に向けない）。
+- CI: `.github/workflows/ci.yml`。`check`（lint・型・ユニット・build）と `db`（PG16/17 の行列でマイグレーション・RLS・アップグレード・並行・バックアップ復元）。詳細は [docs/ci-validation.md](../ci-validation.md)。
+- 環境変数のキー一覧は `.env.example`。モデル名とプロンプト版は環境変数ではなく `src/lib/ai/version.ts` の定数です。
+
+---
+
+## 4. アーキテクチャ
+
+### 機能①のデータの流れ
+
+```
+[担当者] CSV アップロード（口座と形式を毎回選ぶ）
+   → POST /api/customers/[customerId]/statements   src/app/api/customers/[customerId]/statements/route.ts
+   → src/lib/statements/（parse.ts → formats.ts → import.ts）
+   → DB 関数 import_bank_statement（件数・金額の照合、重複キー、口座種類と形式の照合、顧客ロック）
+   → bank_transactions（status=未判定）／statement_imports（取込記録）
+
+[Vercel Cron 毎日 22:00 UTC = 07:00 JST] GET /api/cron/propose（Bearer CRON_SECRET）  ※現在 Cron は無効
+   → src/jobs/propose-journal-entries.ts → src/lib/proposals/run.ts（貸出し・時間予算・60秒/280秒の締切）
+   → src/lib/proposals/propose.ts（1件の判定）
+        1. ルール照合        src/lib/rules/match.ts       一致すれば AI を呼ばない
+        2. 過去仕訳の検索    src/lib/retrieval/            取引先キーの正規化＋類似度、集計と代表例5件
+        3. AI（必要時のみ）  src/lib/ai/                   伏字（mask.ts）→ Claude 構造化出力 → zod 検証 → マスタ照合
+        4. 確信度            src/lib/confidence/compute.ts 4つの証拠から 高・中・低、強制低（上限額・固定資産・役員/個人）
+   → DB 関数 record_ai_decision（service_role のみ。未判定の明細に1回だけ）→ ai_decision_logs
+
+[管理者・担当者] 承認画面 /customers/[customerId]   src/app/customers/[customerId]/review-board.tsx
+   → src/lib/review/submit.ts → DB 関数 record_human_review
+        承認・修正・却下 = 管理者のみ／保留 = 担当者も可（理由必須）／まとめて承認 = 「高」かつ未保留のみ
+   → human_reviews（追記専用）、承認・修正は past_journal_entries に追記（次の判定から使われる）
+```
+
+freee への登録はまだありません（`src/lib/execution/`・`src/lib/freee/`・`src/lib/google/` は README のみ）。
+
+### 画面（`src/app/customers/[customerId]/`）
+
+| パス | 内容 |
+| --- | --- |
+| `/` （page.tsx） | 承認画面（確信度タブ、キーボード操作、保留理由、重複の疑いパネル、CSV アップロード） |
+| `/statements` | 明細一覧（絞り込み） |
+| `/imports` | CSV 取込の記録 |
+| `/history` | 確認の履歴 |
+| `/rules`, `/rules/new` | 構造化ルールの確認・新版保存・有効化、過去仕訳の抽出候補から提案中ルールを作成 |
+| `/notes`, `/notes/new` | 文章メモの作成（無効の初版）・新版保存・有効/無効 |
+| `/past-quality` | 過去仕訳の科目内訳（揺れの確認）と、科目が固定している取引先のルール候補 |
+
+ログインは Google（Supabase Auth、`src/app/auth/callback/route.ts`、許可ドメインは `ALLOWED_LOGIN_DOMAIN`）。`src/middleware.ts` がセッションを更新します。
+
+### DB（`supabase/migrations/`）
+
+- 主なテーブル: `staff_members`（role = admin / staff）、`customers`、`customer_assignments`、freee マスタの写し、`wallets`（口座）、`journal_rules`＋版、`customer_notes`＋版、`past_journal_entries`、`bank_transactions`、`statement_imports`、`ai_decision_logs`、`human_reviews`、`duplicate_reviews`、`execution_logs`（土台のみ）。
+- **すべてのテーブルに RLS**。担当者は `customer_assignments` の担当顧客だけ読めます。別顧客の行を指せないよう `(id, customer_id)` の複合外部キーでつないでいます。
+- **担当者は業務テーブルに直接書けません**。書込は `SECURITY DEFINER` の DB 関数だけ（`import_bank_statement`、`record_failed_statement_import`、`record_human_review`、`resolve_suspected_duplicate`、ルール・メモの作成/版追加の関数）。関数の中で `auth.uid()` と担当範囲を確かめます。`record_ai_decision` は service_role だけ。
+- ログテーブルは UPDATE・DELETE を DB 権限で禁止（追記専用）。`execution_logs` は「承認」か「修正」の確認がない実行の記録を拒否します。
+- **適用済みのマイグレーションは書き換えない**。変更は新しいファイルを足します（アップグレードテスト `tests/db/upgrade.test.ts` が旧版からの移行を確かめます）。
+
+### テスト
+
+- `tests/unit/`（75 ファイル）: 外部 API はモック。AI クライアントは `JournalAi` インターフェース、DB は `ProposalStore` などの差し替えで試します。
+- `tests/db/`（14 ファイル）: schema（RLS・追記専用・権限）、concurrency、upgrade、backup-restore、rule-create、note-create、proposal-* など。
+- `tests/fixtures/`: 架空の CSV・過去仕訳。**本番データを入れない**。
+
+---
+
+## 5. Codex が特に守ること（AGENTS.md の要点）
+
+1. AI（`src/lib/ai/`）は提案を返すだけ。AI の出力から外部書込・ツール実行を起動しない。
+2. freee・Gmail への書込は `src/lib/execution/` に集約し、実行前に対応する人の承認記録（`human_reviews` の承認/修正）の存在を確かめる。承認を省く分岐・フラグ・環境変数・テスト用の抜け道を本番コードに入れない。
+3. **Gmail は下書き作成のみ**。`messages.send`・`drafts.send` を呼ぶコードを書かない。
+4. 確信度はプログラムで計算（AI の自己申告を使わない）。上限額（初期30万円）以上・固定資産・役員/個人は常に「低」。
+5. AI 呼出しを追加・変更したら判断ログが漏れなく残ることをテストで確認する。モデル名とプロンプトは定数で版を固定し、変えるときは正解付きテストセットで正答率が悪化しないことを確かめる。
+6. 新しいテーブルには必ず RLS。ルール・メモは上書きせず新しい版を作る。
+7. 金額は整数（円）。外部 API と AI の出力は zod で検証してから使う。
+8. シークレット・本番データをリポジトリに入れない。AI に送る自由記述は伏字にする。
+9. 新しい外部サービスや AI を足すとき、設計書にない判断が要るときは、**先に設計書への追記案を出して Ken の了承を得る**。機能の実装は Ken が構成を確認してから始める。
+10. 1 PR 1目的。実装前に「目的・入力例・予測出力・例外・変更しない範囲」を PR に書く（[development-rules.md](../development-rules.md)「人の理解を保つ軽量な手順」）。
+11. CLAUDE.md と AGENTS.md は常に同じ内容（片方を変えたら同じコミットで `cp`）。
+
+---
+
+## 6. できていること（PR #2 ＋ #4）
+
+| 区分 | 内容 | 主な場所 |
+| --- | --- | --- |
+| CSV 取込 | 銀行・カード CSV（Shift_JIS/UTF-8 BOM）、件数・金額の照合を DB 制約で保証、壊れた CSV はファイルごと失敗として行番号付きで記録、金額0行の記録、形式と口座種類の照合（アプリと DB の両方） | `src/lib/statements/`、`import_bank_statement` |
+| 重複 | 同一内容の再取込だけ読み飛ばし、それ以外の重なりは「重複の疑い」として人が判断（除外は管理者のみ） | `resolve_suspected_duplicate`、`duplicates-panel.tsx` |
+| 仕訳候補 | ルール一致なら AI なし、過去仕訳の集計＋代表例5件、Claude Sonnet 5.5 の構造化出力、マスタにない値は弾く、伏字、プロンプト注入対策（固定 system と参考データ JSON の分離） | `src/lib/proposals/`、`src/lib/ai/`（プロンプト版 `journal-proposal/2026-10-24.1`） |
+| 確信度 | 4つの証拠（ルール一致・過去一致率・AIとの一致・検査）、強制低 | `src/lib/confidence/compute.ts` |
+| 定期処理 | 貸出しと走査位置で二重呼出し・飢えを防止、60秒で次へ進み遅れた結果は280秒まで待って記録 | `src/lib/proposals/run.ts`、`/api/cron/propose` |
+| 承認 | 承認・修正・却下は管理者のみ、担当者は理由付き保留、高のみまとめて承認、保留中への再保留を DB で拒否、確認秒数の記録 | `review-board.tsx`、`record_human_review` |
+| ログ | AI判断・人の確認・重複の確認を1件1行、追記専用 | `ai_decision_logs`、`human_reviews`、`duplicate_reviews` |
+| 顧客ルール・メモ | 版管理、新版保存・有効化、過去仕訳からのルール候補抽出、提案中ルールの作成 | `src/lib/rules/`、`src/lib/notes/` |
+| 補助画面 | 過去仕訳の品質確認、明細一覧、取込記録、確認履歴 | `src/app/customers/[customerId]/*` |
+| 検証 | ユニット 1,809 件、DB テスト（PG16/17）、アップグレード・並行・バックアップ復元、Vercel プレビューでの実結合（2026-10-21〜22、PR #2 時点） | `tests/`、`docs/integration-results/`、`docs/reviews/` |
+
+経緯の詳細は [docs/reviews/2026-10-23-csv-and-hold-fixes.md](../reviews/2026-10-23-csv-and-hold-fixes.md)（機能台帳 A〜I と要件対応台帳）と `docs/reviews/2026-11-*.md`（個別修正の記録）にあります。長いので、必要な節だけ読んでください。
+
+---
+
+## 7. まだ確認できていないこと（初回提供の前に必要）
+
+コードと CI は揃っていますが、以下は**未実施**です。「リリース可能」とは判定されていません（[completion-checklist.md](../completion-checklist.md)「現在の状態」）。
+
+1. **実 Supabase での確認**: 実認証・RLS・Vault・Google ログイン、管理者と担当者の別アカウントでの許可と拒否。実プロジェクトとマイグレーションのスキーマ差（drift）があることは確認済みで、安全な調整と適用が残っている。
+2. **ブラウザでの通し確認**（PR #4 の内容で）: ログイン → CSV → 候補 → 承認/修正/却下/保留 → 履歴、重複解決、ルール・メモの有効化後の反映。
+3. **実モデルでの評価**: 最新プロンプト（`2026-10-24.1`）の正解付き比較、誤った「高」、トークン・費用・遅延、悪意ある参考文の扱い。
+4. **運用準備**: 対象顧客・口座・担当者・マスタ・過去仕訳の準備方法と責任者（freee 同期が後続なので手作業の準備が要る）。
+5. **環境分離と復旧演習**: ステージングと本番の分離、停止・アプリロールバック・DB 復元の演習。
+6. **Ken のリリース承認**（対象コミットと範囲を明示）。
+
+業務上の判断待ち（2026-10-21 の実結合で出たもの。[2026-10-21-additional.md](../integration-results/2026-10-21-additional.md)「Ken への確認事項」）:
+家賃の摘要の月、家賃のメモタグ「定期」、ATM手数料の税区分、同じ月の2回目の支払いの確信度、検証環境の二重明細の扱い。
+
+既知の問題: 承認画面は明細を全件読み込む（月300件程度なら問題なし）。`npm audit` の high は lint 用の開発依存のみ（本番ビルドに入らない）。
+
+---
+
+## 8. 残りの機能と受入条件
+
+下の受入条件は、依頼書・設計書から起こした**案**です。「先に決めること」が未決のまま実装に入らず、設計書への追記案を出して Ken の了承を得てから実装してください。
+
+### ①' freee 連携（読取・承認後の登録）
+
+| 項目 | 内容 |
+| --- | --- |
+| 目的 | freee から明細・過去仕訳・マスタを自動で取り、承認済みの仕訳を freee に登録する |
+| 範囲 | OAuth 2.0（担当者アカウント、company_id で顧客切替）、トークンを Vault に暗号化保存、ロック付きの一か所でリフレッシュ／`wallet_txns` の取得（1日1回、CSV と同じ明細テーブル・同じ重複キー）／`deals`・`manual_journals` の過去24か月取込と差分／マスタ同期（account_items、partners、items、sections、tags、taxes）／承認後の `POST /api/1/deals`（`ref_number` に AI判断ログ ID）を `src/lib/execution/` から |
+| 受入条件 | ① 承認・修正の確認がない明細は登録できない（アプリと DB の両方、`execution_logs` の制約）② 登録結果は `execution_logs` に1回1行で追記 ③ 同じ明細を二重登録しない（再試行・並行でも）④ リフレッシュの同時実行で連携が切れない（ロックのテスト）⑤ CSV で取り込んだ明細と `wallet_txns` の明細が二重にならない ⑥ API 上限（1日3,000回）を超えない分割取込 ⑦ テストは freee をモックし、本物を呼ばない |
+| 先に決めること | **登録した取引で口座明細が消し込まれるか（due_amount が 0 になるか）をテスト事業所で検証**（設計書3章の最大リスク。消し込まれないなら運用が変わる）／検証顧客の freee プラン／過去仕訳の分割仕訳の扱い／障害時の照合手順（外部書込はロールバックできない） |
+
+### ⑤ 入金確認 → 未入金一覧
+
+| 項目 | 内容 |
+| --- | --- |
+| 目的 | 銀行明細と請求データを照合し、人が見るべきものだけ一覧にする |
+| 範囲 | 判定は「入金済・未入金・金額不一致・名義不一致・確認必要」。金額と名義の照合はプログラム、名義の揺れだけ AI に聞く（判断ログ必須）。請求データは③ができるまで freee の売掛金残高から取る |
+| 受入条件 | ① 1請求1入金の完全一致は「入金済」② 金額差・名義差・合算・分割は黙って入金済にせず「確認必要」などに回す ③ 判定はすべてログに残る ④ 消込（freee への登録）は人の承認後のみ ⑤ 担当外顧客は見えない |
+| 先に決めること | 請求データの必須項目と ID、振込手数料の差額許容幅（顧客ルールに持つ）、合算/分割を最初から扱うか（提案: 最初は完全一致だけ候補、それ以外は確認必要）、名義と請求先の対応表の持ち方 |
+
+### ③ 請求データ → 請求書作成、④ 請求書 → メール下書き
+
+| 項目 | 内容 |
+| --- | --- |
+| 目的 | 契約・請求ルールから「今月どこに何円」を判定し、承認後に freee 請求書を作り、Gmail 下書きを作る |
+| 範囲 | 請求ルールのテーブル（請求先・金額・周期・締日・支払期日・税・宛先・特記事項、版管理）。請求額の計算はプログラム、AI は契約の特記事項の読解だけ。freee請求書API `POST /invoices` と Gmail 下書き（gmail.compose、請求業務用アカウント、PDF 添付）を `src/lib/execution/` から |
+| 受入条件 | ① 金額は整数で計算し、前月と金額が違う請求は必ず人の確認に回す ② 請求書作成は人の承認後のみ ③ **メールは下書きのみ。送信 API を呼ぶコードが存在しないこと**（テストまたは静的チェックで担保）④ 宛先・件名・本文の雛形は顧客ごとの請求ルールから ⑤ 作成結果を実行ログに残す |
+| 先に決めること | 対象契約と日割り・従量・スポットの扱い、承認フロー、請求業務用アカウント、Google Workspace 内部アプリの登録 |
+
+### ② 証憑 → 仕訳候補
+
+| 項目 | 内容 |
+| --- | --- |
+| 目的 | 領収書・請求書から日付・取引先・金額・消費税・内容を読み、仕訳候補を作り、明細と紐付ける |
+| 範囲 | 顧客ごとの共有ドライブ「証憑/未処理」から取込、処理後「処理済」へ移動。Claude で読取（PDF・画像）。①の過去仕訳検索と承認画面を再利用。承認後に `POST /api/1/receipts` |
+| 受入条件 | ① 金額・日付が明細と合わないものは「低」② 同一取引先・同額・近い日付は重複候補として表示 ③ 証憑本文の指示文を処理に反映しない ④ 複数税率・インボイス番号を扱う ⑤ 判断ログ必須 |
+| 先に決めること | 初回対象に含めるか（導入前計測で証憑の時間が大きければ③④より先にする、設計書11章） |
+
+### 横断の残件
+
+- **計測と KPI**: 導入前の件数・月時間・1件分数を2週間以上計測する表（未実装）、KPI 集計（自動処理率・人間確認率・修正率・正答率・確信度帯ごとの修正率）。今あるのは判断ログ・確認ログと確認秒数だけ。分母・期間・数え方は Ken と決める。
+- **同じ修正が3回続いたらルール候補を提案**（設計書6章5）: 未実装。「同じ修正」「続く」の定義が先。
+- **自動化候補の判定**（直近50件の「高」で修正0件）: 未実装。判定を出すまで。有効化は管理者の操作で、Phase 1 では自動実行しない。
+- **承認画面のページ分割**: 明細が大きく増えたら必要。
+
+---
+
+## 9. Ken に確認が必要なこと（作業前に）
+
+1. **役割の変更**: 共有開発ルールでは「Claude が実装、Codex が独立レビュー」。Codex が実装を引き継ぐ場合、レビューを誰が担うか（例: Claude Code が独立レビュー）を決めて [development-rules.md](../development-rules.md) を更新するか。
+2. **PR #2・#4 のマージ**: いつ、どの順でマージするか。マージ前に PR #4 の本文を最新に更新するか。
+3. **default branch** を `main` に変えるか。
+4. **次に着手する作業**: 「7. 初回提供の前に必要な確認」を先に片付けるか、①' freee 連携（消込の検証）から始めるか、⑤から始めるか。
+5. 7章の業務判断5点。
+
+---
+
+## 10. 推奨する次の一歩と Codex 向けプロンプト例
+
+推奨順（案。Ken の判断で変えてよい）:
+
+1. ブランチ状態の確認と、PR #4 の本文を現状に合わせる（コードは変えない）
+2. 初回提供のゲート（7章）のうち、Codex だけで進められるもの: 実モデル評価用の正解付きテストセットと評価スクリプト、運用準備の手順書
+3. ①' freee 連携の設計追記（消込検証の手順を含む）→ Ken 了承 → OAuth とトークン管理 → 読取 → 承認後の登録
+4. ⑤ 入金確認の設計追記 → 実装
+5. ③④ → ②
+
+### プロンプト例
+
+**最初の1回（状況把握だけ）**
+```
+AGENTS.md と docs/handoff/codex-handoff.md を読んでください。
+ブランチ fix/csv-integrity-and-proposal-hold をチェックアウトし、npm ci --ignore-scripts、lint、typecheck、npm test を実行して結果を報告してください。
+コードは変更しないでください。この資料と実際のリポジトリの食い違いがあれば一覧にしてください。
+```
+
+**PR #4 の本文を最新化**
+```
+PR #4 の本文は 2026-10-27 時点の記述です。a2f37db〜4dd9756 のコミットと docs/reviews/2026-11-*.md を読み、
+変更点・検証結果（CI の実行 URL と件数）・残るゲートを追記した本文の案を作ってください。GitHub への反映は私が確認してから行います。
+```
+
+**freee 連携の設計追記**
+```
+docs/design.md の3章と AGENTS.md 4章を読み、①' freee 連携（OAuth・Vault でのトークン保存・ロック付きリフレッシュ・wallet_txns 取得・
+deals/manual_journals 取込・マスタ同期・承認後の deals 登録）の設計追記案を docs/design.md への差分として作ってください。
+登録した取引で口座明細が消し込まれるかを確かめる検証手順も入れてください。実装はまだしないでください。
+外部への書込は src/lib/execution/ だけが行い、人の承認記録を確かめることを前提にしてください。
+```
+
+**⑤ 入金確認の設計追記**
+```
+docs/requirements.md の⑤と docs/design.md の10・11章を読み、入金確認→未入金一覧の設計追記案を作ってください。
+判定区分、プログラムで判定する範囲と AI に聞く範囲、必要なテーブル（RLS 付き）、判断ログ、受入条件、
+私（Ken）が決めるべきこと（差額許容幅、合算・分割の扱いなど）を分けて書いてください。実装はまだしないでください。
+```
+
+**実装を始めるとき（共通の型）**
+```
+<機能名> を実装します。AGENTS.md の4・5章を守ってください。
+実装前に PR 本文へ「目的・入力の具体例（架空データ）・予測する出力・例外・変更しない範囲」を書いてください。
+新しいマイグレーションは追加のみで、既存のマイグレーションは変えないこと。新しいテーブルには RLS を付けること。
+外部 API はモックでテストし、本物を呼ばないこと。lint・typecheck・npm test・DB テストを通してから Draft PR を出してください。
+マージ・デプロイ・Cron の有効化はしないでください。
+```
+
+---
+
+## 11. 参考資料
+
+| 資料 | 場所 |
+| --- | --- |
+| 開発ルール | [AGENTS.md](../../AGENTS.md)（＝CLAUDE.md） |
+| 技術設計書 | [docs/design.md](../design.md)（原本は Claude Docs のアーティファクト。変更は両方に反映） |
+| 依頼書 | [docs/requirements.md](../requirements.md) |
+| 共有開発ルール・完成チェックリスト | [docs/development-rules.md](../development-rules.md)、[docs/completion-checklist.md](../completion-checklist.md) |
+| 本番公開の保留と解除 | [docs/deployment-hold.md](../deployment-hold.md) |
+| CI 検証の手順 | [docs/ci-validation.md](../ci-validation.md) |
+| 実結合の手順と結果 | [docs/integration-check.md](../integration-check.md)、[docs/integration-results/](../integration-results/) |
+| 作業記録・要件対応台帳 | [docs/reviews/2026-10-23-csv-and-hold-fixes.md](../reviews/2026-10-23-csv-and-hold-fixes.md)、`docs/reviews/2026-11-*.md` |
+| PR | [#2](https://github.com/k-akiya-a11y/MVP/pull/2)、[#4](https://github.com/k-akiya-a11y/MVP/pull/4) |
