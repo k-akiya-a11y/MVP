@@ -49,8 +49,14 @@ const row = (id: number, over: Record<string, unknown> = {}) => ({
   balance: 2803030,
   ...over,
 });
-const importRows = (rows: unknown[], until = "2026-11-30") =>
-  client.query("select * from public.import_freee_wallet_txns($1, $2, $3::jsonb, $4)", [CUSTOMER_A, WALLET_A, JSON.stringify(rows), until]);
+const importRows = (rows: unknown[], until = "2026-11-30", walletableId = 5001) =>
+  client.query("select * from public.import_freee_wallet_txns($1, $2, $3, $4::jsonb, $5)", [
+    CUSTOMER_A,
+    WALLET_A,
+    walletableId,
+    JSON.stringify(rows),
+    until,
+  ]);
 
 describe("freee からの取込の設定（管理者だけ）", () => {
   it("担当者は set_wallet_freee_sync も、表の直接の更新でも、取込をオンにできない", async () => {
@@ -168,28 +174,69 @@ describe("freee の口座明細の取込", () => {
     }
   });
 
+  it("freee から取り込んだ後に CSV に戻し、同じ期間の CSV を取り込むと、freee の明細と重なる行は重複の疑いになる（二重に登録しない）", async () => {
+    await withFreeeWallet(async () => {
+      await as("service_role");
+      await importRows([row(1)]);
+      await asUser(ADMIN_ID);
+      await client.query("select public.set_wallet_freee_sync($1, null, false)", [WALLET_A]);
+      await asUser(STAFF_ID);
+      const r = await client.query(
+        `select * from public.import_bank_statement($1, $2, 'csv', 'a.csv', 'bank_generic',
+           '[{"txn_date":"2026-11-02","amount":9020,"direction":"expense","description":"ｹﾝｼｮｳﾂｳｼﾝ(ｶ","balance":2803030,"dedupe_key":"csv-k1"},
+             {"txn_date":"2026-11-03","amount":110,"direction":"expense","description":"ATM","balance":2802920,"dedupe_key":"csv-k2"}]'::jsonb,
+           2, '[]'::jsonb)`,
+        [CUSTOMER_A, WALLET_A],
+      );
+      expect(r.rows[0]).toMatchObject({ inserted_count: 1, suspected_duplicate_count: 1, skipped_duplicate_count: 0 });
+      await as("postgres");
+      const t = await client.query(
+        `select t.status, f.freee_wallet_txn_id::int as twin from public.bank_transactions t
+           join public.bank_transactions f on f.id = t.duplicate_of_id
+          where t.import_id = $1 order by t.txn_date`,
+        [r.rows[0].import_id],
+      );
+      expect(t.rows).toEqual([{ status: "duplicate_suspected", twin: 1 }]);
+    });
+  });
+
+  it("明細を読んだ freee の口座と、取込の時点の対応付けが違えば拒否する", async () => {
+    await withFreeeWallet(async () => {
+      await as("service_role");
+      expect(
+        await expectQueryError(client, "select * from public.import_freee_wallet_txns($1, $2, 9999, '[]'::jsonb, '2026-11-30')", [
+          CUSTOMER_A,
+          WALLET_A,
+        ]),
+      ).toContain("対応付けが変わりました");
+    });
+  });
+
   it("取込をオンにしていない口座・形の壊れた行・同じ明細の2回の指定は拒否し、1件も登録しない", async () => {
     await client.query("begin");
     try {
       await as("service_role");
       await client.query("select public.save_freee_connection($1, 900001, 'a', 'r', now() + interval '6 hours', $2)", [CUSTOMER_A, ADMIN_ID]);
-      expect(await expectQueryError(client, "select * from public.import_freee_wallet_txns($1, $2, '[]'::jsonb, '2026-11-30')", [CUSTOMER_A, WALLET_A])).toContain(
-        "設定になっていません",
-      );
+      expect(
+        await expectQueryError(client, "select * from public.import_freee_wallet_txns($1, $2, 5001, '[]'::jsonb, '2026-11-30')", [
+          CUSTOMER_A,
+          WALLET_A,
+        ]),
+      ).toContain("設定になっていません");
     } finally {
       await client.query("rollback");
     }
     await withFreeeWallet(async () => {
       await as("service_role");
       expect(
-        await expectQueryError(client, "select * from public.import_freee_wallet_txns($1, $2, $3::jsonb, '2026-11-30')", [
+        await expectQueryError(client, "select * from public.import_freee_wallet_txns($1, $2, 5001, $3::jsonb, '2026-11-30')", [
           CUSTOMER_A,
           WALLET_A,
           JSON.stringify([row(1, { amount: 0 })]),
         ]),
       ).toContain("形が正しくありません");
       expect(
-        await expectQueryError(client, "select * from public.import_freee_wallet_txns($1, $2, $3::jsonb, '2026-11-30')", [
+        await expectQueryError(client, "select * from public.import_freee_wallet_txns($1, $2, 5001, $3::jsonb, '2026-11-30')", [
           CUSTOMER_A,
           WALLET_A,
           JSON.stringify([row(1), row(1)]),
@@ -203,7 +250,10 @@ describe("freee の口座明細の取込", () => {
     try {
       await asUser(STAFF_ID);
       expect(
-        await expectQueryError(client, "select * from public.import_freee_wallet_txns($1, $2, '[]'::jsonb, '2026-11-30')", [CUSTOMER_A, WALLET_A]),
+        await expectQueryError(client, "select * from public.import_freee_wallet_txns($1, $2, 5001, '[]'::jsonb, '2026-11-30')", [
+          CUSTOMER_A,
+          WALLET_A,
+        ]),
       ).toMatch(/permission denied/);
       expect(await expectQueryError(client, "select public.save_freee_walletables($1, '[]'::jsonb)", [CUSTOMER_A])).toMatch(/permission denied/);
     } finally {
