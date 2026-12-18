@@ -41,9 +41,16 @@ describe("freee の口座明細 → 明細テーブルの行", () => {
       candidates: 1,
       skipped_registered_in_freee: 1,
       skipped_unknown_due_amount: 1,
+      skipped_partially_settled: 0,
       skipped_zero_amount: 1,
       skipped_other_wallet: 0,
     });
+  });
+
+  it("一部だけ取引に登録された明細（0 < 未決済額 < 金額）は、未処理の明細と区別して取り込まず、数を残す", () => {
+    const { rows, counts } = walletTxnRows([txn(1, { due_amount: 4000 }), txn(2)], WALLET);
+    expect(rows.map((r) => r.freee_wallet_txn_id)).toEqual([2]);
+    expect(counts.skipped_partially_settled).toBe(1);
   });
 
   it("違う口座・違う種類の明細は混ぜない", () => {
@@ -61,13 +68,13 @@ describe("freee の口座明細 → 明細テーブルの行", () => {
 
 describe("口座明細の同期", () => {
   function store(wallets: SyncWallet[]) {
-    const imported: { walletId: string; rows: unknown[]; until: string }[] = [];
+    const imported: { walletId: string; walletableId: number; rows: unknown[]; until: string }[] = [];
     const s: FreeeSyncStore = {
       syncMasters: vi.fn(),
       saveWalletables: vi.fn(),
       loadSyncWallets: async () => wallets,
-      importWalletTxns: async (_c, walletId, rows, until) => {
-        imported.push({ walletId, rows, until });
+      importWalletTxns: async (_c, walletId, walletableId, rows, until) => {
+        imported.push({ walletId, walletableId, rows, until });
         return { inserted: rows.length, skipped: 0, suspected: 0 };
       },
       loadPastEntryState: vi.fn(),
@@ -83,7 +90,9 @@ describe("口座明細の同期", () => {
     const api = freeeReadApi({ fetch: f.fetch, counter: { calls: 0, limit: 10 } });
     const r = await syncFreeeWalletTxns({ customerId: "c", companyId: 900001, accessToken: "t", api, store: s, today: "2026-11-30" });
     expect(r).toMatchObject({ wallets: 1, done: 1, fetched: 2, inserted: 1, not_imported: 1, stoppedByCallLimit: false });
-    expect(imported).toEqual([{ walletId: "w1", rows: [expect.objectContaining({ freee_wallet_txn_id: 1 })], until: "2026-11-30" }]);
+    expect(imported).toEqual([
+      { walletId: "w1", walletableId: 7, rows: [expect.objectContaining({ freee_wallet_txn_id: 1 })], until: "2026-11-30" },
+    ]);
     const q = f.calls[0]!.url.searchParams;
     expect([q.get("walletable_type"), q.get("walletable_id"), q.get("start_date"), q.get("end_date")]).toEqual([
       "bank_account",
