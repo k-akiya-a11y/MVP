@@ -3,6 +3,8 @@
 この文書は、結乃社 AI経理MVP の開発を OpenAI Codex が引き継ぐための資料です。これ1つで「何を作っているか・どこまでできたか・次に何をするか」が分かるように書いています。ルールの正本は [AGENTS.md](../../AGENTS.md)（＝CLAUDE.md）、設計の正本は [docs/design.md](../design.md) です。この資料と食い違う場合はそちらが優先します。
 
 > 状態（ブランチ・CI・件数）は 2026-12-18 時点の観測です。作業を始めるときは「2. リポジトリとブランチの状態」のコマンドで最新を確かめてください。
+>
+> **2026-12-18 追記（Claude Code / MVP Builder）**: 初版はブランチ `claude/project-thread-p5yycf`（PR #4 の head `4dd9756` ＋ この文書の1コミット）にだけあり、11月下旬に push した `verify/real-env-prep`・`feat/freee-read`・`feat/freee-wallet-txns` が載っていなかったため、2章・6〜10章を実際に合わせて直しました。この文書は以後、ブランチ `docs/handoff-2026-12`（`feat/freee-wallet-txns` の上）で更新します。現在の役割は「Claude Code（MVP Builder）が実装、Codex（MVP Reviewer）が独立レビュー」で、レビューで必須修正なしになったまとまりだけを完了とします。
 
 ---
 
@@ -39,7 +41,15 @@
 | **#2** | `claude/project-thread-xd7oh4` → `main` | **Draft・未マージ**（head `3908033`、CI 緑、レビュー済み） | 機能①: データモデル・明細CSV取込・仕訳候補と確信度・承認画面・判断ログ |
 | **#4** | `fix/csv-integrity-and-proposal-hold` → `claude/project-thread-xd7oh4` | **Draft・未マージ**（head `4dd9756`、2026-11-23、CI 3ジョブ緑） | #2 の上に積んだ修正と補助機能（CSV 整合性、保留の保護、顧客ルール・文章メモの版管理画面、過去仕訳の品質確認、確認履歴・取込記録・明細一覧画面、AI 遅延結果の扱い、PG16/17 の DB・アップグレード・並行・バックアップ復元テスト） |
 
-- **最新のコードは PR #4 の `fix/csv-integrity-and-proposal-hold`** です。新しい作業はここから切ってください（または #2 → #4 のマージ後の main から）。
+| （未作成） | `verify/real-env-prep` → `fix/csv-integrity-and-proposal-hold` | push 済み（head `3b34b95`）。**レビュー済み・必須修正なし**（2026-11-25） | 本物の環境での確認の準備（段階12）。Claude API を呼ばない偽のモデル、起動前チェック（実効値・検証用プロジェクトの許可リスト）、権限確認スクリプトの拡張、照合 SQL。`src/` は変更なし。PR 本文: [docs/pr/verify-real-env-prep.md](../pr/verify-real-env-prep.md) |
+| （未作成） | `feat/freee-read` → `fix/csv-integrity-and-proposal-hold` | push 済み（head `b4042a7`）。**レビュー済み**（2026-11-25 の必須修正3点を反映。再レビューの結果は room 上で「レビュー済み」と報告あり） | B1-1: freee 接続（OAuth・Vault・ロック付き更新）、マスタと過去仕訳（取引）の読み取り同期、「freee 連携」画面。書込なし。PR 本文: [docs/pr/feat-freee-read.md](../pr/feat-freee-read.md) |
+| （未作成） | `feat/freee-wallet-txns` → `feat/freee-read` | push 済み（head `ad04c6b`）。**レビュー未完了**（依頼済み。Codex のログイン切れで止まっている） | B1-2: freee の口座明細（wallet_txns、未登録のもの）を明細テーブルに取り込む。口座ごとに取込元を CSV か freee に限る。PR 本文: [docs/pr/feat-freee-wallet-txns.md](../pr/feat-freee-wallet-txns.md) |
+| （未作成） | `docs/handoff-2026-12` → `feat/freee-wallet-txns` | 作業中 | この文書の更新、PR 本文、承認後の freee 登録の設計追記と消込の検証手順（docs だけ） |
+| （未作成） | `claude/project-thread-p5yycf` → ― | push 済み（`c2bb2e6`） | この文書の初版だけ。内容は `docs/handoff-2026-12` に取り込み済み |
+
+- **最新のコードは `feat/freee-wallet-txns`**（PR #4 → B1-1 → B1-2 の順に積み重ね）。freee 以外の作業は PR #4 の `fix/csv-integrity-and-proposal-hold` から切ってもよい。
+- 上の「（未作成）」の PR は、`gh` がこの PC にないため作っていません。各 PR 本文は `docs/pr/<ブランチ名>.md` に全文があり、作成リンクも書いてあります（k-aki が作成）。
+- **DB テストの未実行**: `tests/db/freee-connections.test.ts`・`tests/db/freee-wallet-txns.test.ts` は、この PC では Postgres を起動できないため未実行です。CI（PR を作ると動く）で確かめます。
 - GitHub の **default branch が `claude/project-thread-gw51wd`**（初期構成のまま）になっていて、`main` ではありません。clone 直後のチェックアウトは古い骨組みです。default を `main` に変えるかは Ken の判断です。
 - PR #4 の本文は 2026-10-27 時点の記述で、11月のコミット（`a2f37db`〜`4dd9756`）は反映されていません。コミット一覧とこの資料を正としてください。
 
@@ -56,6 +66,8 @@ git fetch origin
 git log --oneline -5 origin/fix/csv-integrity-and-proposal-hold
 gh api 'repos/k-akiya-a11y/MVP/pulls?state=open' --jq '.[] | "\(.number) draft=\(.draft) \(.head.ref) -> \(.base.ref) \(.title)"'
 gh api repos/k-akiya-a11y/MVP/commits/$(git rev-parse origin/fix/csv-integrity-and-proposal-hold)/check-runs --jq '.check_runs[] | "\(.name) \(.conclusion)"'
+git log --oneline origin/fix/csv-integrity-and-proposal-hold..origin/feat/freee-wallet-txns   # PR #4 より後の freee の積み重ね
+git log --oneline origin/fix/csv-integrity-and-proposal-hold..origin/verify/real-env-prep
 ```
 
 ---
@@ -158,7 +170,7 @@ freee への登録はまだありません（`src/lib/execution/`・`src/lib/fre
 
 ---
 
-## 6. できていること（PR #2 ＋ #4）
+## 6. できていること（PR #2 ＋ #4 ＋ その上のブランチ）
 
 | 区分 | 内容 | 主な場所 |
 | --- | --- | --- |
@@ -171,7 +183,10 @@ freee への登録はまだありません（`src/lib/execution/`・`src/lib/fre
 | ログ | AI判断・人の確認・重複の確認を1件1行、追記専用 | `ai_decision_logs`、`human_reviews`、`duplicate_reviews` |
 | 顧客ルール・メモ | 版管理、新版保存・有効化、過去仕訳からのルール候補抽出、提案中ルールの作成 | `src/lib/rules/`、`src/lib/notes/` |
 | 補助画面 | 過去仕訳の品質確認、明細一覧、取込記録、確認履歴 | `src/app/customers/[customerId]/*` |
-| 検証 | ユニット 1,809 件、DB テスト（PG16/17）、アップグレード・並行・バックアップ復元、Vercel プレビューでの実結合（2026-10-21〜22、PR #2 時点） | `tests/`、`docs/integration-results/`、`docs/reviews/` |
+| 実環境の確認の準備（`verify/real-env-prep`） | 段階12の手順書、Claude API を呼ばない偽のモデルでの候補生成（`npm run verify:mock-propose`）、起動前チェック（`npm run verify:start`。Next.js のローダーで実効値を確かめ、検証用プロジェクトの許可リスト `scripts/integration/verification-projects.json` と照合。リストは空で、空のあいだは必ず止まる）、権限確認スクリプトの拡張（P-1〜P-6、S-20）、照合 SQL | `docs/integration-check.md` 段階12、`scripts/integration/`、`tests/integration/` |
+| freee 読み取り（`feat/freee-read`、B1-1） | 顧客ごとの OAuth 接続（管理者だけ、state は署名つき cookie、事業所の一致を確認）、トークンは Vault・更新は所有者と期限つきのロックで1つだけ・失敗したら再送せず再認可待ち、マスタ同期（人が付けた属性を残し、消えた値は使用不可）、過去仕訳（取引）の24か月取込と直近2か月の読み直し、呼出し上限300回/実行、外部のエラー文を記録に出さない | `src/lib/freee/`、`20261125000100_freee_connections.sql`、`/customers/[id]/freee` |
+| freee 口座明細（`feat/freee-wallet-txns`、B1-2） | 未登録（due_amount ≠ 0）の口座明細を明細テーブルへ。口座ごとに取込元を CSV か freee に限る（DB でも拒否）、同じ freee 明細は再登録しない、CSV と同じ口座・日付・入出金・金額は重複の疑い、同期順はマスタ → 口座明細 → 過去仕訳 | `src/lib/freee/sync.ts`、`20261130000100_freee_wallet_txns.sql` |
+| 検証 | ユニット 1,857 件（`feat/freee-wallet-txns` 時点）、DB テスト（PG16/17）、アップグレード・並行・バックアップ復元、Vercel プレビューでの実結合（2026-10-21〜22、PR #2 時点） | `tests/`、`docs/integration-results/`、`docs/reviews/` |
 
 経緯の詳細は [docs/reviews/2026-10-23-csv-and-hold-fixes.md](../reviews/2026-10-23-csv-and-hold-fixes.md)（機能台帳 A〜I と要件対応台帳）と `docs/reviews/2026-11-*.md`（個別修正の記録）にあります。長いので、必要な節だけ読んでください。
 
@@ -181,12 +196,14 @@ freee への登録はまだありません（`src/lib/execution/`・`src/lib/fre
 
 コードと CI は揃っていますが、以下は**未実施**です。「リリース可能」とは判定されていません（[completion-checklist.md](../completion-checklist.md)「現在の状態」）。
 
-1. **実 Supabase での確認**: 実認証・RLS・Vault・Google ログイン、管理者と担当者の別アカウントでの許可と拒否。実プロジェクトとマイグレーションのスキーマ差（drift）があることは確認済みで、安全な調整と適用が残っている。
-2. **ブラウザでの通し確認**（PR #4 の内容で）: ログイン → CSV → 候補 → 承認/修正/却下/保留 → 履歴、重複解決、ルール・メモの有効化後の反映。
-3. **実モデルでの評価**: 最新プロンプト（`2026-10-24.1`）の正解付き比較、誤った「高」、トークン・費用・遅延、悪意ある参考文の扱い。
-4. **運用準備**: 対象顧客・口座・担当者・マスタ・過去仕訳の準備方法と責任者（freee 同期が後続なので手作業の準備が要る）。
-5. **環境分離と復旧演習**: ステージングと本番の分離、停止・アプリロールバック・DB 復元の演習。
-6. **Ken のリリース承認**（対象コミットと範囲を明示）。
+1. **実 Supabase での確認**: 実認証・RLS・Vault・Google ログイン、管理者と担当者の別アカウントでの許可と拒否。実プロジェクトとマイグレーションのスキーマ差（drift）があることは確認済みで、安全な調整と適用が残っている。手順と道具は `verify/real-env-prep`（段階12）に用意済み。**k-aki の準備待ち**: 検証専用の Supabase プロジェクト、その Reference ID を許可リストへ追加する PR、Google のテスト用アカウント2つ、localhost の戻り先。
+2. **ブラウザでの通し確認**（PR #4 の内容で）: ログイン → CSV → 候補 → 承認/修正/却下/保留 → 履歴、重複解決、ルール・メモの有効化後の反映。段階12で行う（候補生成は偽のモデル）。
+3. **実モデルでの評価**: 最新プロンプト（`2026-10-24.1`）の正解付き比較、誤った「高」、トークン・費用・遅延、悪意ある参考文の扱い。**費用がかかるため保留中**（k-aki の判断、2026-11-24）。Claude API を呼ぶ作業はしない。
+4. **freee のテスト事業所での確認**（B1-1・B1-2）: 開発者登録・テスト事業所・「参照」権限だけのアプリ作成と、`.env.local` の `FREEE_CLIENT_ID`・`FREEE_CLIENT_SECRET`・`FREEE_REDIRECT_URI` は k-aki の作業（手順は [docs/pr/feat-freee-wallet-txns.md](../pr/feat-freee-wallet-txns.md) の末尾）。本物の顧客の事業所は使わない。
+5. **運用準備**: 対象顧客・口座・担当者・マスタ・過去仕訳の準備方法と責任者（freee 同期が後続なので手作業の準備が要る）。
+6. **環境分離と復旧演習**: ステージングと本番の分離、停止・アプリロールバック・DB 復元の演習。
+7. **Ken のリリース承認**（対象コミットと範囲を明示）。
+8. **280秒を過ぎた AI 呼出しの限界**（PR #4、設計書8章「時間切れのAI呼出し」）: 開始から280秒までに届かない呼出しは、費用がかかっても判断ログに残らないことがある。**Ken確認待ち**。
 
 業務上の判断待ち（2026-10-21 の実結合で出たもの。[2026-10-21-additional.md](../integration-results/2026-10-21-additional.md)「Ken への確認事項」）:
 家賃の摘要の月、家賃のメモタグ「定期」、ATM手数料の税区分、同じ月の2回目の支払いの確信度、検証環境の二重明細の扱い。
@@ -207,6 +224,7 @@ freee への登録はまだありません（`src/lib/execution/`・`src/lib/fre
 | 範囲 | OAuth 2.0（担当者アカウント、company_id で顧客切替）、トークンを Vault に暗号化保存、ロック付きの一か所でリフレッシュ／`wallet_txns` の取得（1日1回、CSV と同じ明細テーブル・同じ重複キー）／`deals`・`manual_journals` の過去24か月取込と差分／マスタ同期（account_items、partners、items、sections、tags、taxes）／承認後の `POST /api/1/deals`（`ref_number` に AI判断ログ ID）を `src/lib/execution/` から |
 | 受入条件 | ① 承認・修正の確認がない明細は登録できない（アプリと DB の両方、`execution_logs` の制約）② 登録結果は `execution_logs` に1回1行で追記 ③ 同じ明細を二重登録しない（再試行・並行でも）④ リフレッシュの同時実行で連携が切れない（ロックのテスト）⑤ CSV で取り込んだ明細と `wallet_txns` の明細が二重にならない ⑥ API 上限（1日3,000回）を超えない分割取込 ⑦ テストは freee をモックし、本物を呼ばない |
 | 先に決めること | **登録した取引で口座明細が消し込まれるか（due_amount が 0 になるか）をテスト事業所で検証**（設計書3章の最大リスク。消し込まれないなら運用が変わる）／検証顧客の freee プラン／過去仕訳の分割仕訳の扱い／障害時の照合手順（外部書込はロールバックできない） |
+| 進み具合（2026-12-18） | **読み取りは実装済み**（B1-1 `feat/freee-read`、B1-2 `feat/freee-wallet-txns`）。受入条件 ④⑤⑥⑦ は読み取りの範囲で実装・単体テスト済み（DB テストは CI 待ち、本物の freee は未確認）。**承認後の登録（B2）は設計追記と消込の検証手順を `docs/handoff-2026-12` で作成中**（設計書3章「承認後の登録」、[docs/freee-reconciliation-check.md](../freee-reconciliation-check.md)）。実装は消込の検証結果と Ken の了承の後。振替伝票（manual_journals）と明細行が複数の取引は、過去仕訳に取り込まない（Ken確認待ち） |
 
 ### ⑤ 入金確認 → 未入金一覧
 
@@ -251,12 +269,21 @@ freee への登録はまだありません（`src/lib/execution/`・`src/lib/fre
 3. **default branch** を `main` に変えるか。
 4. **次に着手する作業**: 「7. 初回提供の前に必要な確認」を先に片付けるか、①' freee 連携（消込の検証）から始めるか、⑤から始めるか。
 5. 7章の業務判断5点。
+6. **Ken確認待ち（B1-1 の既定案で実装済み）**: ① 過去仕訳の銀行の摘要は、同じ口座・日付・金額・入出金の口座明細が1件に決まるときだけ使い、それ以外は取引先名から取引先キーを作る ② 明細行が複数の取引と振替伝票は過去仕訳に取り込まない（設計書6章）。
+7. **Ken確認待ち**: 280秒を過ぎた AI 呼出しが判断ログに残らないことがある限界（7章 8）。
+8. **Ken確認待ち（B2 の既定案）**: 承認後の freee 登録の既定案（設計書3章「承認後の登録」）。特に、登録を誰がいつ押すか（既定案: 管理者が「登録」ボタンでまとめて実行。承認と同時には登録しない）。
 
 ---
 
 ## 10. 推奨する次の一歩と Codex 向けプロンプト例
 
-推奨順（案。Ken の判断で変えてよい）:
+推奨順（案。Ken の判断で変えてよい）。**2026-12-18 時点の次の一歩**:
+
+- MVP Reviewer（Codex）のログインが戻ったら: `feat/freee-wallet-txns`（B1-2）と `docs/handoff-2026-12` のレビュー。それまでは両方とも「レビュー待ち」で、完了扱いにしない。
+- k-aki: 各 PR の作成（`docs/pr/` の本文と作成リンクを使う）、検証用 Supabase と freee テスト事業所の準備。
+- MVP Builder: 消込の検証手順に沿ったテスト事業所での確認（準備ができたら）→ 結果を見て B2（承認後の登録）の実装。並行して ⑤ 入金確認の設計追記。
+
+これまでの推奨順（初版）:
 
 1. ブランチ状態の確認と、PR #4 の本文を現状に合わせる（コードは変えない）
 2. 初回提供のゲート（7章）のうち、Codex だけで進められるもの: 実モデル評価用の正解付きテストセットと評価スクリプト、運用準備の手順書
