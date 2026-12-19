@@ -18,6 +18,8 @@ MVPの機能（優先順位）:
 
 設計の正本は [docs/design.md](docs/design.md)（技術設計書）、依頼内容は [docs/requirements.md](docs/requirements.md) です。実装判断に迷ったら設計書に従い、設計書と異なる実装をする場合は先に設計書を更新してください。
 
+現在の実装状況・ブランチと PR の状態・残りの機能と受入条件・次の作業は [docs/handoff/codex-handoff.md](docs/handoff/codex-handoff.md)（引き継ぎ資料）にまとめています。作業を始める前に読んでください。
+
 ## 2. 技術スタック
 
 | 領域 | 採用 |
@@ -39,7 +41,8 @@ MVPの機能（優先順位）:
 ├── README.md
 ├── docs/
 │   ├── design.md           技術設計書（正本）
-│   └── requirements.md     MVP開発依頼書
+│   ├── requirements.md     MVP開発依頼書
+│   └── handoff/            引き継ぎ資料（現状・残作業・次の一歩）
 ├── src/
 │   ├── app/                Next.js App Router（承認画面、API ルート）
 │   ├── jobs/               Vercel Cron から呼ぶ定期処理（明細取得、マスタ同期など）

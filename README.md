@@ -32,4 +32,4 @@ Next.js（TypeScript, Vercel）／Supabase（Postgres, 東京リージョン）�
 
 ## 状態
 
-機能①（銀行・カード明細 → 仕訳候補）を実装中です。セットアップ手順と実行方法は [CLAUDE.md](CLAUDE.md) の「実行・テスト方法」を参照してください。
+機能①（銀行・カード明細 → 仕訳候補）を実装済みで、実環境での検証とリリース承認の前です。現状と次の作業は [引き継ぎ資料](docs/handoff/codex-handoff.md) を参照してください。セットアップ手順と実行方法は [CLAUDE.md](CLAUDE.md) の「実行・テスト方法」を参照してください。
