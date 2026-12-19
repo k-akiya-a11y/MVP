@@ -12,12 +12,13 @@ export function SyncButton({ customerId }: { customerId: string }) {
   return (
     <p>
       <button type="button" disabled={pending} onClick={() => start(async () => setResult(await syncFreeeNow(customerId)))}>
-        {pending ? "同期中…" : "今すぐ同期する（マスタ → 過去仕訳。読み取りだけ）"}
+        {pending ? "同期中…" : "今すぐ同期する（マスタ → 口座明細 → 過去仕訳。読み取りだけ）"}
       </button>{" "}
       {result &&
         (result.ok ? (
           <span>
-            マスタ: {LABEL[result.masters] ?? result.masters}、過去仕訳: {LABEL[result.pastEntries] ?? result.pastEntries}（詳細は下の記録）
+            マスタ: {LABEL[result.masters] ?? result.masters}、口座明細: {LABEL[result.walletTxns] ?? result.walletTxns}、過去仕訳:{" "}
+            {LABEL[result.pastEntries] ?? result.pastEntries}（詳細は下の記録）
           </span>
         ) : (
           <span className="error">{result.error}</span>

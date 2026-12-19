@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { loadFreeePage, type FreeePageData } from "@/lib/freee/page-load";
 import { createUserClient } from "@/lib/supabase/server";
 import { SyncButton } from "./sync-button";
+import { WalletSyncForm } from "./wallet-sync-form";
 
 export const dynamic = "force-dynamic";
 // 「今すぐ同期」（server action）は freee を何度も呼ぶため長めに取る
@@ -20,7 +21,8 @@ const RESULT_MESSAGE: Record<string, string> = {
 };
 const STATUS_LABEL: Record<string, string> = { active: "接続中", needs_reauth: "再認可が必要" };
 const RUN_STATUS: Record<string, string> = { running: "実行中", completed: "完了", failed: "失敗" };
-const KIND: Record<string, string> = { masters: "マスタ", past_entries: "過去仕訳" };
+const KIND: Record<string, string> = { masters: "マスタ", wallet_txns: "口座明細", past_entries: "過去仕訳" };
+const WALLET_KIND: Record<string, string> = { bank_account: "銀行口座", credit_card: "クレジットカード", wallet: "その他の口座" };
 
 export default async function FreeePage({
   params,
@@ -74,6 +76,49 @@ export default async function FreeePage({
             </p>
           )}
           {data.isAdmin && data.connection?.status === "active" && <SyncButton customerId={customerId} />}
+
+          <h2>口座明細の取込元</h2>
+          <p className="note">
+            口座ごとに、明細を CSV で取り込むか、freee から取り込むかのどちらか一方にします（両方から入ると二重に計上されるため）。freee
+            からの取込をオンにした口座には、CSV を取り込めません。freee から取り込むのは、freee でまだ取引に登録されていない明細だけです。
+          </p>
+          {data.wallets.length === 0 ? (
+            <p>口座が登録されていません。</p>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>口座</th>
+                  <th>種類</th>
+                  <th>取込元</th>
+                  <th>freee から取り込んだ日付</th>
+                  {data.isAdmin && <th>設定（管理者）</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {data.wallets.map((w) => (
+                  <tr key={w.id}>
+                    <td>{w.name}</td>
+                    <td>{WALLET_KIND[w.kind] ?? w.kind}</td>
+                    <td>{w.freeeSyncEnabled ? "freee" : "CSV"}</td>
+                    <td>{w.freeeSyncedUntil ?? "—"}</td>
+                    {data.isAdmin && (
+                      <td>
+                        <WalletSyncForm
+                          customerId={customerId}
+                          walletId={w.id}
+                          enabled={w.freeeSyncEnabled}
+                          currentWalletableId={w.freeeWalletableId}
+                          choices={data.walletables.filter((x) => x.type === w.kind)}
+                          connected={data.connection?.status === "active"}
+                        />
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
 
           <h2>同期の状態</h2>
           <ul>

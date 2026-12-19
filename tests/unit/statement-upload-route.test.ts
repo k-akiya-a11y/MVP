@@ -23,7 +23,7 @@ const WALLET_ID = "33333333-3333-4333-8333-333333333333";
 const MAX_BYTES = 5 * 1024 * 1024;
 const GATEWAY = { sentinel: "gateway" };
 
-type WalletRow = { id: string; customer_id: string; kind: string };
+type WalletRow = { id: string; customer_id: string; kind: string; freee_sync_enabled?: boolean };
 type Lookup = { table: string; columns: string; filters: Array<[string, unknown]> };
 
 type FakeOptions = {
@@ -55,7 +55,7 @@ function fakeClient(options: FakeOptions = {}) {
           const row = (options.wallets ?? []).find((w) =>
             lookup.filters.every(([column, value]) => (w as Record<string, unknown>)[column] === value),
           );
-          return { data: row ? { kind: row.kind } : null, error: null };
+          return { data: row ? { kind: row.kind, freee_sync_enabled: (row as { freee_sync_enabled?: boolean }).freee_sync_enabled } : null, error: null };
         },
       };
       return builder;
@@ -386,5 +386,14 @@ describe("POST /api/customers/[customerId]/statements の取込", () => {
 
     expect(res.status).toBe(422);
     expect(await res.json()).toEqual(failure);
+  });
+
+  it("freee から明細を取り込む口座には、CSV を取り込まず 409 を返す（二重計上を防ぐ）", async () => {
+    useClient({ wallets: [{ ...OWN_BANK_WALLET, freee_sync_enabled: true }] });
+    const { response } = post(formWith({}));
+    const res = await response;
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toContain("freee から明細を取り込む設定");
+    expectNothingImported();
   });
 });
