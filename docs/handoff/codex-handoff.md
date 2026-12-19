@@ -43,8 +43,9 @@
 
 | （未作成） | `verify/real-env-prep` → `fix/csv-integrity-and-proposal-hold` | push 済み（head `3b34b95`）。**レビュー済み・必須修正なし**（2026-11-25） | 本物の環境での確認の準備（段階12）。Claude API を呼ばない偽のモデル、起動前チェック（実効値・検証用プロジェクトの許可リスト）、権限確認スクリプトの拡張、照合 SQL。`src/` は変更なし。PR 本文: [docs/pr/verify-real-env-prep.md](../pr/verify-real-env-prep.md) |
 | （未作成） | `feat/freee-read` → `fix/csv-integrity-and-proposal-hold` | push 済み（head `b4042a7`）。**レビュー済み**（2026-11-25 の必須修正3点を反映。再レビューの結果は room 上で「レビュー済み」と報告あり） | B1-1: freee 接続（OAuth・Vault・ロック付き更新）、マスタと過去仕訳（取引）の読み取り同期、「freee 連携」画面。書込なし。PR 本文: [docs/pr/feat-freee-read.md](../pr/feat-freee-read.md) |
-| （未作成） | `feat/freee-wallet-txns` → `feat/freee-read` | push 済み（head `ad04c6b`）。**レビュー未完了**（依頼済み。Codex のログイン切れで止まっている） | B1-2: freee の口座明細（wallet_txns、未登録のもの）を明細テーブルに取り込む。口座ごとに取込元を CSV か freee に限る。PR 本文: [docs/pr/feat-freee-wallet-txns.md](../pr/feat-freee-wallet-txns.md) |
-| （未作成） | `docs/handoff-2026-12` → `feat/freee-wallet-txns` | 作業中 | この文書の更新、PR 本文、承認後の freee 登録の設計追記と消込の検証手順（docs だけ） |
+| （未作成） | `feat/freee-wallet-txns` → `feat/freee-read` | push 済み（head `872b110`）。**レビュー済み・必須修正なし**（2026-12-18、[記録](../reviews/2026-12-18-b1-2-and-handoff.md)） | B1-2: freee の口座明細（wallet_txns、未登録のもの）を明細テーブルに取り込む。口座ごとに取込元を CSV か freee に限る。PR 本文: [docs/pr/feat-freee-wallet-txns.md](../pr/feat-freee-wallet-txns.md) |
+| （未作成） | `docs/handoff-2026-12` → `feat/freee-wallet-txns` | push 済み（head `82debe4`）。**レビュー済み・必須修正なし**（2026-12-18） | この文書の更新、PR 本文、承認後の freee 登録（B2）の設計追記と消込の検証手順（docs だけ） |
+| （未作成） | `design/payment-matching` → `docs/handoff-2026-12` | push 済み。**レビュー済み・必須修正なし**（2026-12-18、`f979a9c`） | ⑤ 入金確認の設計追記（設計書 11-2）。業務上の既定案は Ken確認待ち。この文書の最新版もこのブランチ |
 | （未作成） | `claude/project-thread-p5yycf` → ― | push 済み（`c2bb2e6`） | この文書の初版だけ。内容は `docs/handoff-2026-12` に取り込み済み |
 
 - **最新のコードは `feat/freee-wallet-txns`**（PR #4 → B1-1 → B1-2 の順に積み重ね）。freee 以外の作業は PR #4 の `fix/csv-integrity-and-proposal-hold` から切ってもよい。
@@ -280,9 +281,9 @@ freee への登録はまだありません（`src/lib/execution/`・`src/lib/fre
 
 推奨順（案。Ken の判断で変えてよい）。**2026-12-18 時点の次の一歩**:
 
-- MVP Reviewer（Codex）のログインが戻ったら: `feat/freee-wallet-txns`（B1-2）と `docs/handoff-2026-12` のレビュー。それまでは両方とも「レビュー待ち」で、完了扱いにしない。
+- 2026-12-19: B1-2・`docs/handoff-2026-12`・`design/payment-matching` はレビューで必須修正なし。DB の回帰テスト（tests/db の freee 関連）は未実行のまま（CI で確認）。
 - k-aki: 各 PR の作成（`docs/pr/` の本文と作成リンクを使う）、検証用 Supabase と freee テスト事業所の準備。
-- MVP Builder: 消込の検証手順に沿ったテスト事業所での確認（準備ができたら）→ 結果を見て B2（承認後の登録）の実装。並行して ⑤ 入金確認の設計追記。
+- MVP Builder: 消込の検証手順に沿ったテスト事業所での確認（準備ができたら）→ 結果を見て B2（承認後の登録）の実装。⑤ 入金確認は設計のレビューが済んだので、Ken確認待ちの既定案のまま実装に進む（まず請求の写しの同期と判定、AI なし・freee への書込なし）。
 
 これまでの推奨順（初版）:
 
