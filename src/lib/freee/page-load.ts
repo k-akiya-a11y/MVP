@@ -13,6 +13,10 @@ export type FreeePageData = {
     pastEntriesCompletedAt: string | null;
   } | null;
   runs: { id: string; kind: string; status: string; apiCalls: number; counts: unknown; error: string | null; startedAt: string }[];
+  /** 口座と、freee からの取込の設定 */
+  wallets: { id: string; name: string; kind: string; freeeWalletableId: number | null; freeeSyncEnabled: boolean; freeeSyncedUntil: string | null }[];
+  /** freee の口座の一覧の写し（マスタの同期で更新） */
+  walletables: { id: number; name: string; type: string }[];
 };
 
 const bigintish = z.union([z.number(), z.string().regex(/^\d+$/)]).transform(Number).pipe(z.number().int().positive().safe());
@@ -24,12 +28,12 @@ export async function loadFreeePage(client: SupabaseClient, customerId: string):
   if (!customer.data) return null;
   const c = z.object({ name: z.string(), freee_company_id: bigintish.nullable() }).parse(customer.data);
 
-  const [admin, conn, state, runs] = await Promise.all([
+  const [admin, conn, state, runs, wallets] = await Promise.all([
     client.rpc("is_admin"),
     client.from("freee_connections").select("status, connected_at").eq("customer_id", customerId).maybeSingle(),
     client
       .from("freee_sync_state")
-      .select("masters_synced_at, past_entries_from, past_entries_next_month, past_entries_completed_at")
+      .select("masters_synced_at, past_entries_from, past_entries_next_month, past_entries_completed_at, walletables")
       .eq("customer_id", customerId)
       .maybeSingle(),
     client
@@ -38,8 +42,13 @@ export async function loadFreeePage(client: SupabaseClient, customerId: string):
       .eq("customer_id", customerId)
       .order("started_at", { ascending: false })
       .limit(20),
+    client
+      .from("wallets")
+      .select("id, name, kind, freee_walletable_id, freee_sync_enabled, freee_synced_until")
+      .eq("customer_id", customerId)
+      .order("name"),
   ]);
-  for (const r of [admin, conn, state, runs]) if (r.error) throw new Error("freee 連携の状態を読めませんでした");
+  for (const r of [admin, conn, state, runs, wallets]) if (r.error) throw new Error("freee 連携の状態を読めませんでした");
 
   const connection = z.object({ status: z.string(), connected_at: z.string() }).nullable().parse(conn.data);
   const s = z
@@ -48,9 +57,22 @@ export async function loadFreeePage(client: SupabaseClient, customerId: string):
       past_entries_from: z.string().nullable(),
       past_entries_next_month: z.string().nullable(),
       past_entries_completed_at: z.string().nullable(),
+      walletables: z.array(z.object({ id: z.number().int(), name: z.string(), type: z.string() })),
     })
     .nullable()
     .parse(state.data);
+  const walletRows = z
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        kind: z.string(),
+        freee_walletable_id: bigintish.nullable(),
+        freee_sync_enabled: z.boolean(),
+        freee_synced_until: z.string().nullable(),
+      }),
+    )
+    .parse(wallets.data);
   const runRows = z
     .array(
       z.object({
@@ -76,6 +98,15 @@ export async function loadFreeePage(client: SupabaseClient, customerId: string):
           pastEntriesCompletedAt: s.past_entries_completed_at,
         }
       : null,
+    wallets: walletRows.map((w) => ({
+      id: w.id,
+      name: w.name,
+      kind: w.kind,
+      freeeWalletableId: w.freee_walletable_id,
+      freeeSyncEnabled: w.freee_sync_enabled,
+      freeeSyncedUntil: w.freee_synced_until,
+    })),
+    walletables: s?.walletables ?? [],
     runs: runRows.map((r) => ({
       id: r.id,
       kind: r.kind,

@@ -135,6 +135,9 @@ describe("過去仕訳の取込（月ごとに書き、進み具合を一緒に�
       syncMasters: vi.fn(),
       loadPastEntryState: async () => ({ ...state, mastersSyncedAt: "2026-11-25T00:00:00Z" }),
       loadPartnerNames: async () => partnerNames,
+      saveWalletables: vi.fn(),
+      loadSyncWallets: vi.fn(),
+      importWalletTxns: vi.fn(),
       applyPastEntries: async (_c, rows, progress) => {
         written.push({ rows, progress });
         Object.assign(state, { from: progress.from, until: progress.until, nextMonth: progress.nextMonth, completed: progress.completed });

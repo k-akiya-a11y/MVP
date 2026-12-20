@@ -12,7 +12,8 @@ const formSchema = z.object({
   formatId: z.string().min(1),
 });
 
-const walletSchema = z.object({ kind: z.enum(["bank_account", "credit_card", "wallet"]) });
+// freee_sync_enabled: freee から明細を取り込む口座（20261130000100）。CSV は取り込まない（二重計上を防ぐ。DB でも拒否する）
+const walletSchema = z.object({ kind: z.enum(["bank_account", "credit_card", "wallet"]), freee_sync_enabled: z.boolean().optional() });
 
 /**
  * 明細 CSV のアップロード（multipart/form-data: file, walletId, formatId）。
@@ -49,7 +50,7 @@ export async function POST(request: Request, context: { params: Promise<{ custom
   // 口座の種類（担当外の顧客の口座は RLS で見えない）
   const { data: wallet, error: walletError } = await supabase
     .from("wallets")
-    .select("kind")
+    .select("kind, freee_sync_enabled")
     .eq("id", fields.data.walletId)
     .eq("customer_id", customerId)
     .maybeSingle();
@@ -59,6 +60,12 @@ export async function POST(request: Request, context: { params: Promise<{ custom
   const walletKind = walletSchema.safeParse(wallet);
   if (!walletKind.success) {
     return NextResponse.json({ error: "口座が見つかりません" }, { status: 404 });
+  }
+  if (walletKind.data.freee_sync_enabled === true) {
+    return NextResponse.json(
+      { error: "この口座は freee から明細を取り込む設定のため、CSV は取り込めません（「freee 連携」画面で CSV に戻せます）" },
+      { status: 409 },
+    );
   }
 
   const result = await importStatementCsv(
