@@ -38,18 +38,18 @@
 | --- | --- | --- | --- |
 | #1 | `claude/project-thread-gw51wd` → `main` | マージ済み（2026-10-22） | 設計書・ルール・ディレクトリの骨組み |
 | #3 | `docs/shared-development-rules` → `claude/project-thread-gw51wd` | マージ済み | 共有開発ルール・完成チェックリスト |
-| **#2** | `claude/project-thread-xd7oh4` → `main` | **Draft・未マージ**（head `3908033`、CI 緑、レビュー済み） | 機能①: データモデル・明細CSV取込・仕訳候補と確信度・承認画面・判断ログ |
-| **#4** | `fix/csv-integrity-and-proposal-hold` → `claude/project-thread-xd7oh4` | **Draft・未マージ**（head `4dd9756`、2026-11-23、CI 3ジョブ緑） | #2 の上に積んだ修正と補助機能（CSV 整合性、保留の保護、顧客ルール・文章メモの版管理画面、過去仕訳の品質確認、確認履歴・取込記録・明細一覧画面、AI 遅延結果の扱い、PG16/17 の DB・アップグレード・並行・バックアップ復元テスト） |
+| **#2** | `claude/project-thread-xd7oh4` → `main` | **マージ済み**（2026-12-20、merge commit `c24d5f3`。マージ直前に base を main に付け替え、main 相手の CI 成功を確認） | 機能①: データモデル・明細CSV取込・仕訳候補と確信度・承認画面・判断ログ |
+| **#4** | `fix/csv-integrity-and-proposal-hold` → `main` | **マージ済み**（2026-12-20、merge commit `831a7c5`。マージ直前に base を main に付け替え、main 相手の CI 成功を確認） | #2 の上に積んだ修正と補助機能（CSV 整合性、保留の保護、顧客ルール・文章メモの版管理画面、過去仕訳の品質確認、確認履歴・取込記録・明細一覧画面、AI 遅延結果の扱い、PG16/17 の DB・アップグレード・並行・バックアップ復元テスト） |
 
-| **#6**（Draft） | `verify/real-env-prep` → `fix/csv-integrity-and-proposal-hold` | push 済み（head `3b34b95`）。**レビュー済み・必須修正なし**（2026-11-25） | 本物の環境での確認の準備（段階12）。Claude API を呼ばない偽のモデル、起動前チェック（実効値・検証用プロジェクトの許可リスト）、権限確認スクリプトの拡張、照合 SQL。`src/` は変更なし。PR 本文: [docs/pr/verify-real-env-prep.md](../pr/verify-real-env-prep.md) |
-| **#7**（Draft） | `feat/freee-read` → `fix/csv-integrity-and-proposal-hold` | push 済み（head `b4042a7`）。**レビュー済み**（2026-11-25 の必須修正3点を反映。再レビューの結果は room 上で「レビュー済み」と報告あり） | B1-1: freee 接続（OAuth・Vault・ロック付き更新）、マスタと過去仕訳（取引）の読み取り同期、「freee 連携」画面。書込なし。PR 本文: [docs/pr/feat-freee-read.md](../pr/feat-freee-read.md) |
-| **#8**（Draft） | `feat/freee-wallet-txns` → `feat/freee-read` | push 済み（head `872b110`）。**レビュー済み・必須修正なし**（2026-12-18、[記録](../reviews/2026-12-18-b1-2-and-handoff.md)） | B1-2: freee の口座明細（wallet_txns、未登録のもの）を明細テーブルに取り込む。口座ごとに取込元を CSV か freee に限る。PR 本文: [docs/pr/feat-freee-wallet-txns.md](../pr/feat-freee-wallet-txns.md) |
-| **#9**（Draft） | `docs/handoff-2026-12` → `feat/freee-wallet-txns` | push 済み（head `82debe4`）。**レビュー済み・必須修正なし**（2026-12-18） | この文書の更新、PR 本文、承認後の freee 登録（B2）の設計追記と消込の検証手順（docs だけ） |
-| **#10**（Draft） | `design/payment-matching` → `docs/handoff-2026-12` | push 済み。**レビュー済み・必須修正なし**（2026-12-18、`f979a9c`） | ⑤ 入金確認の設計追記（設計書 11-2）。業務上の既定案は Ken確認待ち。この文書の最新版もこのブランチ |
-| （未作成） | `claude/project-thread-p5yycf` → ― | push 済み（`c2bb2e6`） | この文書の初版だけ。内容は `docs/handoff-2026-12` に取り込み済み |
+| **#6** | `verify/real-env-prep` → `main` | **マージ済み**（2026-12-20、merge commit `b232811`。マージ直前に base を main に付け替え、main 相手の CI 成功を確認） | 本物の環境での確認の準備（段階12）。Claude API を呼ばない偽のモデル、起動前チェック（実効値・検証用プロジェクトの許可リスト）、権限確認スクリプトの拡張、照合 SQL。`src/` は変更なし。PR 本文: [docs/pr/verify-real-env-prep.md](../pr/verify-real-env-prep.md) |
+| **#7** | `feat/freee-read` → `main` | **マージ済み**（2026-12-20、merge commit `14bea43`。マージ直前に base を main に付け替え、main 相手の CI 成功を確認） | B1-1: freee 接続（OAuth・Vault・ロック付き更新）、マスタと過去仕訳（取引）の読み取り同期、「freee 連携」画面。書込なし。PR 本文: [docs/pr/feat-freee-read.md](../pr/feat-freee-read.md) |
+| **#8** | `feat/freee-wallet-txns` → `main` | **マージ済み**（2026-12-20、merge commit `07e0e3f`。マージ直前に base を main に付け替え、main 相手の CI 成功を確認） | B1-2: freee の口座明細（wallet_txns、未登録のもの）を明細テーブルに取り込む。口座ごとに取込元を CSV か freee に限る。PR 本文: [docs/pr/feat-freee-wallet-txns.md](../pr/feat-freee-wallet-txns.md) |
+| **#9** | `docs/handoff-2026-12` → `main` | **マージ済み**（2026-12-20、merge commit `16269ee`。マージ直前に base を main に付け替え、main 相手の CI 成功を確認） | この文書の更新、PR 本文、承認後の freee 登録（B2）の設計追記と消込の検証手順（docs だけ） |
+| **#10** | `design/payment-matching` → `main` | **マージ済み**（2026-12-20、merge commit `de3d1c1`。マージ直前に base を main に付け替え、main 相手の CI 成功を確認） | ⑤ 入金確認の設計追記（設計書 11-2）。業務上の既定案は Ken確認待ち。この文書の最新版もこのブランチ |
+| **#5** | `claude/project-thread-p5yycf` → `fix/csv-integrity-and-proposal-hold` | **オープンのまま**（内容は #9 で main に取込済み。閉じるかは Ken の判断） | この文書の初版だけ |
 
-- **最新のコードは `feat/freee-wallet-txns`**（PR #4 → B1-1 → B1-2 の順に積み重ね）。freee 以外の作業は PR #4 の `fix/csv-integrity-and-proposal-hold` から切ってもよい。
-- #6〜#10 は 2026-12-19 に Draft で作成（本文は `docs/pr/<ブランチ名>.md`）。CI は5本とも全ジョブ成功（lint・型チェック・ユニット、PostgreSQL 16.15／17.11 のマイグレーション・RLS・アップグレード・並行テスト。freee の DB テストを含む）。ready for review への切り替え・マージは Ken の承認事項。
+- **最新のコードは `main`**（2026-12-20 に #2・#4・#6〜#10 を順にマージ）。新しい作業は `main` から切る。
+- #6〜#10 は 2026-12-19 に Draft で作成し、CI は全ジョブ成功。2026-12-20 に Ken の承認で ready for review にしてマージした。PR 本文は `docs/pr/<ブランチ名>.md`。
 - **DB テスト**: `tests/db/freee-connections.test.ts`・`tests/db/freee-wallet-txns.test.ts` は、この PC では Postgres を起動できないため手元では未実行。CI（#7・#8 以降）で成功（2026-12-19）。
 - GitHub の **default branch が `claude/project-thread-gw51wd`**（初期構成のまま）になっていて、`main` ではありません。clone 直後のチェックアウトは古い骨組みです。default を `main` に変えるかは Ken の判断です。
 - PR #4 の本文は 2026-10-27 時点の記述で、11月のコミット（`a2f37db`〜`4dd9756`）は反映されていません。コミット一覧とこの資料を正としてください。
@@ -58,7 +58,7 @@
 
 - `main` に入ると Vercel の Production が動く設定です。現在は `vercel.json` の `git.deploymentEnabled` で `main` と `fix/csv-integrity-and-proposal-hold` の自動デプロイを止め、Cron は Ken がダッシュボードで無効化しています（[docs/deployment-hold.md](../deployment-hold.md)）。
 - **PR のマージ・デプロイ・Cron 有効化・`deploymentEnabled` の解除は Ken の明示的な承認が必要**です。Codex が勝手に行わないでください。
-- 想定するマージ順: PR #2 → main、その後 PR #4 の base を main に付け替えてマージ。
+- マージの結果（2026-12-20）: #2 → #4 → #6・#7 → #8 → #9 → #10 の順に merge commit でマージ。マージの前に、main に入る `vercel.json` に `git.deploymentEnabled.main = false` があることを確かめ、マージ後に GitHub 上の Production のデプロイが0件であることを確かめた。`deploymentEnabled` の解除・Cron の有効化・Vercel/Supabase の本番設定の変更はしていない。
 
 ### 最新を確かめるコマンド
 
@@ -282,7 +282,7 @@ freee への登録はまだありません（`src/lib/execution/`・`src/lib/fre
 推奨順（案。Ken の判断で変えてよい）。**2026-12-18 時点の次の一歩**:
 
 - 2026-12-19: B1-2・`docs/handoff-2026-12`・`design/payment-matching` はレビューで必須修正なし。DB の回帰テスト（tests/db の freee 関連）は未実行のまま（CI で確認）。
-- k-aki: 各 PR の作成（`docs/pr/` の本文と作成リンクを使う）、検証用 Supabase と freee テスト事業所の準備。
+- k-aki: 検証用 Supabase と freee テスト事業所の準備。PR は以後 MVP Builder が `gh` で Draft として作る（本文は `docs/pr/`）。
 - MVP Builder: 消込の検証手順に沿ったテスト事業所での確認（準備ができたら）→ 結果を見て B2（承認後の登録）の実装。⑤ 入金確認は設計のレビューが済んだので、Ken確認待ちの既定案のまま実装に進む（まず請求の写しの同期と判定、AI なし・freee への書込なし）。
 
 これまでの推奨順（初版）:
