@@ -40,12 +40,11 @@
 | #3 | `docs/shared-development-rules` → `claude/project-thread-gw51wd` | マージ済み | 共有開発ルール・完成チェックリスト |
 | **#2** | `claude/project-thread-xd7oh4` → `main` | **マージ済み**（2026-12-20、merge commit `c24d5f3`。マージ直前に base を main に付け替え、main 相手の CI 成功を確認） | 機能①: データモデル・明細CSV取込・仕訳候補と確信度・承認画面・判断ログ |
 | **#4** | `fix/csv-integrity-and-proposal-hold` → `main` | **マージ済み**（2026-12-20、merge commit `831a7c5`。マージ直前に base を main に付け替え、main 相手の CI 成功を確認） | #2 の上に積んだ修正と補助機能（CSV 整合性、保留の保護、顧客ルール・文章メモの版管理画面、過去仕訳の品質確認、確認履歴・取込記録・明細一覧画面、AI 遅延結果の扱い、PG16/17 の DB・アップグレード・並行・バックアップ復元テスト） |
-
 | **#6** | `verify/real-env-prep` → `main` | **マージ済み**（2026-12-20、merge commit `b232811`。マージ直前に base を main に付け替え、main 相手の CI 成功を確認） | 本物の環境での確認の準備（段階12）。Claude API を呼ばない偽のモデル、起動前チェック（実効値・検証用プロジェクトの許可リスト）、権限確認スクリプトの拡張、照合 SQL。`src/` は変更なし。PR 本文: [docs/pr/verify-real-env-prep.md](../pr/verify-real-env-prep.md) |
 | **#7** | `feat/freee-read` → `main` | **マージ済み**（2026-12-20、merge commit `14bea43`。マージ直前に base を main に付け替え、main 相手の CI 成功を確認） | B1-1: freee 接続（OAuth・Vault・ロック付き更新）、マスタと過去仕訳（取引）の読み取り同期、「freee 連携」画面。書込なし。PR 本文: [docs/pr/feat-freee-read.md](../pr/feat-freee-read.md) |
 | **#8** | `feat/freee-wallet-txns` → `main` | **マージ済み**（2026-12-20、merge commit `07e0e3f`。マージ直前に base を main に付け替え、main 相手の CI 成功を確認） | B1-2: freee の口座明細（wallet_txns、未登録のもの）を明細テーブルに取り込む。口座ごとに取込元を CSV か freee に限る。PR 本文: [docs/pr/feat-freee-wallet-txns.md](../pr/feat-freee-wallet-txns.md) |
 | **#9** | `docs/handoff-2026-12` → `main` | **マージ済み**（2026-12-20、merge commit `16269ee`。マージ直前に base を main に付け替え、main 相手の CI 成功を確認） | この文書の更新、PR 本文、承認後の freee 登録（B2）の設計追記と消込の検証手順（docs だけ） |
-| **#10** | `design/payment-matching` → `main` | **マージ済み**（2026-12-20、merge commit `de3d1c1`。マージ直前に base を main に付け替え、main 相手の CI 成功を確認） | ⑤ 入金確認の設計追記（設計書 11-2）。業務上の既定案は Ken確認待ち。この文書の最新版もこのブランチ |
+| **#10** | `design/payment-matching` → `main` | **マージ済み**（2026-12-20、merge commit `de3d1c1`。マージ直前に base を main に付け替え、main 相手の CI 成功を確認） | ⑤ 入金確認の設計追記（設計書 11-2）。業務上の既定案は Ken確認待ち |
 | **#5** | `claude/project-thread-p5yycf` → `fix/csv-integrity-and-proposal-hold` | **オープンのまま**（内容は #9 で main に取込済み。閉じるかは Ken の判断） | この文書の初版だけ |
 
 - **最新のコードは `main`**（2026-12-20 に #2・#4・#6〜#10 を順にマージ）。新しい作業は `main` から切る。
