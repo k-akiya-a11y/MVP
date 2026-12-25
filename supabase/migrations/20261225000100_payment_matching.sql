@@ -205,6 +205,14 @@ begin
     perform public.lock_customer_for_payments(old.customer_id);
     return old;
   end if;
+  if tg_table_name = 'wallets' then
+    -- 口座の種類（銀行口座かどうかで判定の期間の入金が変わる）が変わるときだけ
+    if new.kind is distinct from old.kind or new.customer_id is distinct from old.customer_id then
+      perform public.lock_customer_for_payments(old.customer_id);
+      perform public.lock_customer_for_payments(new.customer_id);
+    end if;
+    return new;
+  end if;
   if tg_table_name = 'bank_transactions' and tg_op = 'UPDATE' then
     -- 明細の更新は、指紋に入る列か、重複の状態が変わるときだけ（承認などの状態の変更ではロックしない）
     if (new.txn_date, new.amount, new.direction, new.description, new.wallet_id)
@@ -225,6 +233,8 @@ create trigger receivables_payment_lock before insert or update or delete on pub
 create trigger payer_aliases_payment_lock before insert on public.payer_aliases
   for each row execute function public.lock_customer_on_payment_input();
 create trigger customers_payment_settings_lock before update on public.customers
+  for each row execute function public.lock_customer_on_payment_input();
+create trigger wallets_payment_kind_lock before update on public.wallets
   for each row execute function public.lock_customer_on_payment_input();
 
 -- ---- 入力と指紋 ----
@@ -271,6 +281,10 @@ as $$
     select pm.id from public.payment_matches pm
     where pm.status = 'active'
       and (pm.receivable_id = p_receivable_id or pm.bank_transaction_id in (select id from d))
+  ),
+  -- 同じ顧客のほかの請求（判定は「同じ入金がほかの請求の候補にもなるか」を見るため、ほかの請求の追加・変更でも指紋を変える）
+  o as (
+    select ro.id, ro.version from public.receivables ro join r on ro.customer_id = r.customer_id where ro.id <> r.id
   )
   select encode(sha256(convert_to(
     (select format('r|%s|%s|%s|%s|%s|%s|%s', r.id, r.version, r.open_amount, coalesce(r.due_date::text, ''),
@@ -278,6 +292,7 @@ as $$
     || E'\n' || coalesce((select string_agg(format('d|%s|%s|%s|%s', d.id, d.txn_date, d.amount, d.description), E'\n' order by d.id) from d), '')
     || E'\n' || coalesce((select string_agg('a|' || a.id::text, E'\n' order by a.id) from a), '')
     || E'\n' || coalesce((select string_agg('m|' || m.id::text, E'\n' order by m.id) from m), '')
+    || E'\n' || coalesce((select string_agg(format('o|%s|%s', o.id, o.version), E'\n' order by o.id) from o), '')
     || E'\n' || (select format('s|%s|%s', c.payment_fee_tolerance, c.payment_grace_days) from c),
     'UTF8')), 'hex');
 $$;
