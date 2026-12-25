@@ -15,7 +15,7 @@ const counter = (limit = 100): CallCounter => ({ calls: 0, limit });
 describe("freee の読み取り専用クライアント", () => {
   it("GET だけを使い、書き込む関数を持たない（freee への書込は execution 層だけ）", () => {
     const api = freeeReadApi({ counter: counter(), fetch: async () => new Response("{}") });
-    expect(Object.keys(api).sort()).toEqual(["companies", "deals", "masters", "walletTxns", "walletables"]);
+    expect(Object.keys(api).sort()).toEqual(["companies", "deals", "masters", "unsettledIncomeDeals", "walletTxns", "walletables"]);
     const src = readFileSync("src/lib/freee/api.ts", "utf8");
     expect(src).not.toMatch(/method:\s*"(POST|PUT|PATCH|DELETE)"/);
   });

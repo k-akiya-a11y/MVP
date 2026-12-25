@@ -9,6 +9,8 @@ import {
   syncFreeeMasters,
   syncFreeePastEntries,
   syncFreeeWalletTxns,
+  syncFreeeReceivables,
+  type ReceivableRow,
   type FreeeSyncStore,
   type MasterRow,
   type PastEntryRow,
@@ -120,6 +122,35 @@ export function supabaseFreeeSyncStore(service: SupabaseClient): FreeeSyncStore 
       }
       return { inserted: r.inserted_count, skipped: r.skipped_duplicate_count, suspected: r.suspected_duplicate_count };
     },
+    async loadPartnerKanaNames(customerId) {
+      const rows = await fetchAll("取引先", (from, to) =>
+        service
+          .from("freee_masters")
+          .select("freee_id, name, attrs")
+          .eq("customer_id", customerId)
+          .eq("kind", "partner")
+          .order("freee_id")
+          .range(from, to),
+      );
+      const parsed = z
+        .array(
+          z.object({
+            freee_id: z.union([z.number(), z.string().regex(/^\d+$/)]).transform(Number),
+            name: z.string(),
+            attrs: z.record(z.string(), z.unknown()),
+          }),
+        )
+        .parse(rows);
+      return new Map(
+        parsed.map((r) => [r.freee_id, typeof r.attrs.name_kana === "string" && r.attrs.name_kana.trim() ? r.attrs.name_kana : r.name]),
+      );
+    },
+    async syncReceivables(customerId, rows: ReceivableRow[]) {
+      const { data, error } = await service.rpc("sync_receivables", { p_customer_id: customerId, p_rows: rows });
+      if (error) throw new FreeeSyncStoreError(`請求の写しの更新に失敗しました${codeOf(error)}`);
+      const r = z.array(z.object({ upserted: z.number().int().nonnegative(), settled: z.number().int().nonnegative() })).length(1).parse(data)[0]!;
+      return r;
+    },
     async loadPastEntryState(customerId) {
       const { data, error } = await service
         .from("freee_sync_state")
@@ -175,7 +206,7 @@ export function supabaseFreeeSyncStore(service: SupabaseClient): FreeeSyncStore 
   };
 }
 
-type RunKind = "masters" | "wallet_txns" | "past_entries";
+type RunKind = "masters" | "wallet_txns" | "receivables" | "past_entries";
 
 async function startRun(service: SupabaseClient, customerId: string, kind: RunKind, startedBy: string | null) {
   const { data, error } = await service
@@ -249,11 +280,12 @@ export async function runFreeeSync(customerId: string, deps: FreeeSyncDeps, star
   const results: Record<RunKind, { status: "completed" | "failed"; counts: Record<string, unknown>; error?: string }> = {
     masters: { status: "failed", counts: {}, error: "未実行" },
     wallet_txns: { status: "failed", counts: {}, error: "未実行" },
+    receivables: { status: "failed", counts: {}, error: "未実行" },
     past_entries: { status: "failed", counts: {}, error: "未実行" },
   };
 
   // 毎日の明細（wallet_txns）を、過去仕訳の初回取込（24か月分）より先に取り込む（呼出しの予算を取られないように）
-  for (const kind of ["masters", "wallet_txns", "past_entries"] as const) {
+  for (const kind of ["masters", "wallet_txns", "receivables", "past_entries"] as const) {
     if (kind !== "masters" && results.masters.status !== "completed") {
       results[kind] = { status: "failed", counts: {}, error: "マスタの同期が終わらなかったため、取り込みませんでした" };
       const runId = await runLog.start(customerId, kind, startedBy);
@@ -272,6 +304,8 @@ export async function runFreeeSync(customerId: string, deps: FreeeSyncDeps, star
             ? await withToken((token, companyId) =>
                 syncFreeeWalletTxns({ customerId, companyId, accessToken: token, api, store: syncStore, today: deps.today }),
               )
+            : kind === "receivables"
+              ? await withToken((token, companyId) => syncFreeeReceivables({ customerId, companyId, accessToken: token, api, store: syncStore }))
             : await withToken((token, companyId) =>
                 syncFreeePastEntries({ customerId, companyId, accessToken: token, api, store: syncStore, today: deps.today }),
               );

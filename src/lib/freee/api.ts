@@ -42,7 +42,9 @@ const accountItemsSchema = z.object({
     z.object({ id, name: z.string(), default_tax_code: z.number().int().nullable().optional(), available: z.boolean().optional() }),
   ),
 });
-const partnersSchema = z.object({ partners: z.array(z.object({ id, name: z.string(), available: z.boolean().optional() })) });
+const partnersSchema = z.object({
+  partners: z.array(z.object({ id, name: z.string(), name_kana: z.string().nullable().optional(), available: z.boolean().optional() })),
+});
 const itemsSchema = z.object({ items: z.array(z.object({ id, name: z.string(), available: z.boolean().optional() })) });
 const sectionsSchema = z.object({ sections: z.array(z.object({ id, name: z.string(), available: z.boolean().optional() })) });
 const tagsSchema = z.object({ tags: z.array(z.object({ id, name: z.string() })) });
@@ -88,6 +90,19 @@ const dealSchema = z.object({
     .optional(),
 });
 const dealsSchema = z.object({ deals: z.array(dealSchema), meta: z.object({ total_count: z.number().int().nonnegative() }) });
+// 未決済の収入取引（⑤ 入金確認の請求の写し）。支払期日と未決済額を使う
+const unsettledDealSchema = z.object({
+  id,
+  issue_date: date,
+  due_date: date.nullable().optional(),
+  type: z.literal("income"),
+  amount: yen,
+  due_amount: yen,
+  partner_id: id.nullable().optional(),
+  status: z.literal("unsettled"),
+});
+const unsettledDealsSchema = z.object({ deals: z.array(unsettledDealSchema), meta: z.object({ total_count: z.number().int().nonnegative() }) });
+export type FreeeUnsettledDeal = z.infer<typeof unsettledDealSchema>;
 const walletTxnSchema = z.object({
   id,
   date,
@@ -191,6 +206,21 @@ export function freeeReadApi(opts: { fetch?: FetchLike; base?: string; counter: 
           "/api/1/deals",
           { company_id: companyId, start_issue_date: from, end_issue_date: to, offset, limit: DEALS_PAGE_LIMIT },
           dealsSchema,
+        );
+        out.push(...page.deals);
+        if (page.deals.length < DEALS_PAGE_LIMIT || out.length >= page.meta.total_count) return out;
+      }
+    },
+
+    /** 未決済の収入取引を全件（⑤ 入金確認の請求の写し） */
+    async unsettledIncomeDeals(accessToken: string, companyId: number): Promise<FreeeUnsettledDeal[]> {
+      const out: FreeeUnsettledDeal[] = [];
+      for (let offset = 0; ; offset += DEALS_PAGE_LIMIT) {
+        const page = await get(
+          accessToken,
+          "/api/1/deals",
+          { company_id: companyId, type: "income", status: "unsettled", offset, limit: DEALS_PAGE_LIMIT },
+          unsettledDealsSchema,
         );
         out.push(...page.deals);
         if (page.deals.length < DEALS_PAGE_LIMIT || out.length >= page.meta.total_count) return out;

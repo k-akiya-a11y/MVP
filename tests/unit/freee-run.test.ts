@@ -42,6 +42,8 @@ function deps(routes: Parameters<typeof fakeFreee>[0], over: { tokenExpiresAt?: 
     saveWalletables: vi.fn(async () => undefined),
     loadSyncWallets: async () => [],
     importWalletTxns: vi.fn(async (_c, _w, rows) => ({ inserted: rows.length, skipped: 0, suspected: 0 })),
+    loadPartnerKanaNames: async () => new Map(),
+    syncReceivables: vi.fn(async (_c, rows) => ({ upserted: rows.length, settled: 0 })),
   };
   return { f, runs, d: { service, oauth, fetch: f.fetch, tokenStore, syncStore, runLog, today: "2026-10-20" } };
 }
@@ -63,7 +65,7 @@ describe("freee の同期の実行（1顧客）", () => {
     const r = await runFreeeSync(C, d, "admin");
     expect(r.results.masters.status).toBe("completed");
     expect(r.results.past_entries.status).toBe("completed");
-    expect(runs.map((x) => x.kind)).toEqual(["masters", "wallet_txns", "past_entries"]);
+    expect(runs.map((x) => x.kind)).toEqual(["masters", "wallet_txns", "receivables", "past_entries"]);
     expect(f.calls.every((c) => c.method === "GET" || c.url.toString() === FREEE_TOKEN_URL)).toBe(true);
   });
 
@@ -73,7 +75,7 @@ describe("freee の同期の実行（1顧客）", () => {
     expect(r.results.masters).toMatchObject({ status: "failed", error: expect.stringContaining("HTTP 500") });
     expect(r.results.past_entries).toMatchObject({ status: "failed", error: expect.stringContaining("マスタの同期が終わらなかった") });
     expect(r.results.wallet_txns).toMatchObject({ status: "failed", error: expect.stringContaining("マスタの同期が終わらなかった") });
-    expect(runs).toHaveLength(3);
+    expect(runs).toHaveLength(4);
   });
 
   it("freee が 401 を返したら、1回だけトークンを更新してやり直す", async () => {
@@ -106,8 +108,8 @@ describe("freee の同期の実行（1顧客）", () => {
       completed: false,
       mastersSyncedAt: "x",
     });
-    // マスタ 7 回（口座の一覧を含む）+ 9月の取引 1 回。10月の取引で上限
-    const r = await runFreeeSync(C, { ...d, callLimit: 8 });
+    // マスタ 7 回（口座の一覧を含む）+ 請求 1 回 + 9月の取引 1 回。10月の取引で上限
+    const r = await runFreeeSync(C, { ...d, callLimit: 9 });
     expect(r.results.past_entries).toMatchObject({
       status: "completed",
       counts: { months: 1, stoppedByCallLimit: true, nextMonth: "2026-10-01" },
@@ -116,10 +118,10 @@ describe("freee の同期の実行（1顧客）", () => {
 
   it("上限のせいで1か月も進めなければ、過去仕訳は失敗として記録する（前進しないまま完了にしない）", async () => {
     const { runs, d } = deps(mastersRoutes);
-    const r = await runFreeeSync(C, { ...d, callLimit: 7 });
+    const r = await runFreeeSync(C, { ...d, callLimit: 8 });
     expect(r.results.masters.status).toBe("completed");
     expect(r.results.past_entries).toMatchObject({ status: "failed", error: expect.stringContaining("1か月も進めていません") });
-    expect(runs[2]!.result).toMatchObject({ status: "failed" });
+    expect(runs[3]!.result).toMatchObject({ status: "failed" });
   });
 
   it("外部や DB のエラー文に秘密の値が入っていても、同期の結果と記録には固定の文言しか残さない", async () => {
