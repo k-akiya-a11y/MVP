@@ -55,12 +55,12 @@ async function deposit(c: Client, opts: { amount?: number; description?: string;
 }
 
 /** 架空の請求を1件作る */
-async function receivable(c: Client, opts: { amount?: number; customer?: string } = {}) {
+async function receivable(c: Client, opts: { amount?: number; customer?: string; issue?: string; due?: string } = {}) {
   seq++;
   const r = await c.query<{ id: string }>(
     `insert into public.receivables (customer_id, source, source_id, partner_id, partner_name, issue_date, due_date, amount, open_amount)
-     values ($1, 'freee_deal', $2, 313, 'ケンショウコキャク株式会社', '2026-11-30', '2026-12-31', $3, $3) returning id`,
-    [opts.customer ?? CUSTOMER_A, 880000 + seq + Math.floor(Math.random() * 1e6), opts.amount ?? 220000],
+     values ($1, 'freee_deal', $2, 313, 'ケンショウコキャク株式会社', $4, $5, $3, $3) returning id`,
+    [opts.customer ?? CUSTOMER_A, 880000 + seq + Math.floor(Math.random() * 1e6), opts.amount ?? 220000, opts.issue ?? "2026-11-30", opts.due ?? "2026-12-31"],
   );
   return r.rows[0]!.id;
 }
@@ -202,6 +202,24 @@ describe("確定（1件）", () => {
       await change(r);
       expect(await asError(db, STAFF_ID, "select public.confirm_payment_match($1, null, 1)", [dec])).toContain("変わりました");
     }
+  });
+});
+
+describe("ほかの請求の確定の状態", () => {
+  it("(h) 期間外の入金で確定済みだったほかの請求の確定が取り消されたら、再判定前の古い入金済（候補）は確定できない", async () => {
+    // ほかの請求: 対象の請求の期間外（2027年3月）の入金で確定済み
+    const far = await deposit(db, { date: "2027-03-01" });
+    const other = await receivable(db, { issue: "2027-02-15", due: "2027-02-28" });
+    const otherDec = await decide(db, other, "paid_candidate", far, [exact(far)]);
+    const otherMatch = (await confirm(db, STAFF_ID, otherDec)).rows[0]!.id;
+    // 対象の請求の判定（ほかの請求は確定済みなので、候補の競合に入らない前提で入金済（候補））
+    const d = await deposit(db);
+    const r = await receivable(db);
+    const dec = await decide(db, r, "paid_candidate", d, [exact(d)]);
+    // ほかの請求の確定を取り消すと、ほかの請求が候補の競合に戻りうるので、古い判定は確定させない
+    await as(db, ADMIN_ID, "select public.cancel_payment_match($1, '誤り')", [otherMatch]);
+    expect(await asError(db, STAFF_ID, "select public.confirm_payment_match($1, null, 1)", [dec])).toContain("変わりました");
+    expect(await activeMatches(r)).toBe(0);
   });
 });
 

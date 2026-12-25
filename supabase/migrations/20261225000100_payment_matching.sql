@@ -282,9 +282,12 @@ as $$
     where pm.status = 'active'
       and (pm.receivable_id = p_receivable_id or pm.bank_transaction_id in (select id from d))
   ),
-  -- 同じ顧客のほかの請求（判定は「同じ入金がほかの請求の候補にもなるか」を見るため、ほかの請求の追加・変更でも指紋を変える）
+  -- 同じ顧客のほかの請求（判定は「同じ入金がほかの請求の候補にもなるか」を見るため、ほかの請求の追加・変更でも指紋を変える）。
+  -- ほかの請求の有効な確定（判定は確定済みの請求を候補の競合から外すので、その確定・取消でも指紋を変える）
   o as (
-    select ro.id, ro.version from public.receivables ro join r on ro.customer_id = r.customer_id where ro.id <> r.id
+    select ro.id, ro.version,
+      (select pm.id from public.payment_matches pm where pm.receivable_id = ro.id and pm.status = 'active') as active_match
+    from public.receivables ro join r on ro.customer_id = r.customer_id where ro.id <> r.id
   )
   select encode(sha256(convert_to(
     (select format('r|%s|%s|%s|%s|%s|%s|%s', r.id, r.version, r.open_amount, coalesce(r.due_date::text, ''),
@@ -292,7 +295,7 @@ as $$
     || E'\n' || coalesce((select string_agg(format('d|%s|%s|%s|%s', d.id, d.txn_date, d.amount, d.description), E'\n' order by d.id) from d), '')
     || E'\n' || coalesce((select string_agg('a|' || a.id::text, E'\n' order by a.id) from a), '')
     || E'\n' || coalesce((select string_agg('m|' || m.id::text, E'\n' order by m.id) from m), '')
-    || E'\n' || coalesce((select string_agg(format('o|%s|%s', o.id, o.version), E'\n' order by o.id) from o), '')
+    || E'\n' || coalesce((select string_agg(format('o|%s|%s|%s', o.id, o.version, coalesce(o.active_match::text, '')), E'\n' order by o.id) from o), '')
     || E'\n' || (select format('s|%s|%s', c.payment_fee_tolerance, c.payment_grace_days) from c),
     'UTF8')), 'hex');
 $$;
