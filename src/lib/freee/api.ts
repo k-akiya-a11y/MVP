@@ -103,6 +103,27 @@ const unsettledDealSchema = z.object({
 });
 const unsettledDealsSchema = z.object({ deals: z.array(unsettledDealSchema), meta: z.object({ total_count: z.number().int().nonnegative() }) });
 export type FreeeUnsettledDeal = z.infer<typeof unsettledDealSchema>;
+// 1件の取引（一覧に出てこなかった請求を、1件ずつ確かめる）
+const singleDealSchema = z.object({
+  deal: z.object({
+    id,
+    issue_date: date,
+    due_date: date.nullable().optional(),
+    type: z.enum(["income", "expense"]),
+    amount: yen,
+    due_amount: yen,
+    partner_id: id.nullable().optional(),
+    status: z.enum(["settled", "unsettled"]),
+  }),
+});
+export type FreeeDealStatus = z.infer<typeof singleDealSchema>["deal"];
+
+/** 一覧の応答が全件だと確かめられない（件数が合わない・同じ取引が2回出る）。決済済みの根拠にしない */
+export class FreeeIncompleteListError extends Error {
+  constructor() {
+    super("freee の取引の一覧を全件取得できたと確かめられませんでした（件数の不一致・重複）。請求は更新していません");
+  }
+}
 const walletTxnSchema = z.object({
   id,
   date,
@@ -223,7 +244,23 @@ export function freeeReadApi(opts: { fetch?: FetchLike; base?: string; counter: 
           unsettledDealsSchema,
         );
         out.push(...page.deals);
-        if (page.deals.length < DEALS_PAGE_LIMIT || out.length >= page.meta.total_count) return out;
+        if (page.deals.length < DEALS_PAGE_LIMIT || out.length >= page.meta.total_count) {
+          // 全件か確かめる: 件数が total_count と同じで、同じ取引が2回出ていない（offset で読む間に対象が変わると、欠落・重複が起きうる）
+          if (out.length !== page.meta.total_count || new Set(out.map((d) => d.id)).size !== out.length) {
+            throw new FreeeIncompleteListError();
+          }
+          return out;
+        }
+      }
+    },
+
+    /** 1件の取引。削除されていれば null */
+    async deal(accessToken: string, companyId: number, dealId: number): Promise<FreeeDealStatus | null> {
+      try {
+        return (await get(accessToken, `/api/1/deals/${dealId}`, { company_id: companyId }, singleDealSchema)).deal;
+      } catch (error) {
+        if (error instanceof FreeeApiError && error.status === 404) return null;
+        throw error;
       }
     },
 

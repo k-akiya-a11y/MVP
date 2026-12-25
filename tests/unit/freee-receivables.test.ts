@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import { freeeReadApi, type FreeeUnsettledDeal } from "@/lib/freee/api";
-import { masterRows, receivableRows, syncFreeeReceivables, type FreeeSyncStore } from "@/lib/freee/sync";
+import { FreeeIncompleteListError, freeeReadApi, type FreeeUnsettledDeal } from "@/lib/freee/api";
+import {
+  FreeeReceivableShapeError,
+  MAX_RECEIVABLE_RECHECKS,
+  masterRows,
+  receivableRows,
+  syncFreeeReceivables,
+  type FreeeSyncStore,
+} from "@/lib/freee/sync";
 import { fakeFreee, page } from "../fixtures/fake-freee";
 
 // データはすべて架空
@@ -15,23 +22,33 @@ const deal = (id: number, over: Partial<FreeeUnsettledDeal> = {}): FreeeUnsettle
   status: "unsettled",
   ...over,
 });
+const NOW = new Date("2026-12-26T00:00:00Z");
+
+function store(open: number[] = []) {
+  const syncReceivables = vi.fn(async (...args: [string, unknown[], number[], string]) => ({ upserted: args[1].length, settled: args[2].length }));
+  const s = { loadPartnerKanaNames: async () => new Map([[313, "ｹﾝｼｮｳｺｷｬｸ"]]), loadOpenReceivableSourceIds: async () => open, syncReceivables };
+  return { s: s as unknown as FreeeSyncStore, syncReceivables };
+}
+function listRoute(all: FreeeUnsettledDeal[], total = all.length) {
+  return (url: URL) => ({ body: { deals: page(url, all), meta: { total_count: total } } });
+}
+const api = (f: ReturnType<typeof fakeFreee>, limit = 50) => freeeReadApi({ fetch: f.fetch, counter: { calls: 0, limit } });
+const run = (f: ReturnType<typeof fakeFreee>, s: FreeeSyncStore, limit = 50) =>
+  syncFreeeReceivables({ customerId: "c", companyId: 900001, accessToken: "t", api: api(f, limit), store: s, now: () => NOW });
 
 describe("freee の未決済の収入取引 → 請求の写し", () => {
-  it("請求先の名前は取引先のカナ名（マスタの attrs.name_kana）。未決済額を写す", () => {
-    const { rows, counts } = receivableRows([deal(1, { due_amount: 100000 })], new Map([[313, "ｹﾝｼｮｳｺｷｬｸ"]]));
-    expect(rows).toEqual([
+  it("請求先の名前は取引先のカナ名。未決済額を写す", () => {
+    expect(receivableRows([deal(1, { due_amount: 100000 })], new Map([[313, "ｹﾝｼｮｳｺｷｬｸ"]]))).toEqual([
       { source_id: 1, partner_id: 313, partner_name: "ｹﾝｼｮｳｺｷｬｸ", issue_date: "2026-11-30", due_date: "2026-12-31", amount: 220000, open_amount: 100000 },
     ]);
-    expect(counts).toEqual({ fetched: 1, synced: 1, skipped_bad_amount: 0 });
   });
 
-  it("未決済額が0以下・金額を超えるものは写さず、数を残す。取引先なしは名前なし", () => {
-    const { rows, counts } = receivableRows(
-      [deal(1, { due_amount: 0 }), deal(2, { due_amount: 300000 }), deal(3, { partner_id: null })],
-      new Map(),
-    );
-    expect(rows.map((r) => [r.source_id, r.partner_name])).toEqual([[3, null]]);
-    expect(counts.skipped_bad_amount).toBe(2);
+  it("金額の形が正しくない取引が1件でもあれば、同期全体を止める（その取引だけ除いて、既存の写しを決済済みと取り違えない）", async () => {
+    expect(() => receivableRows([deal(1), deal(2, { due_amount: 300000 })], new Map())).toThrow(FreeeReceivableShapeError);
+    const f = fakeFreee({ "/api/1/deals": listRoute([deal(1), deal(2, { due_amount: 0 })]) });
+    const { s, syncReceivables } = store([2]);
+    await expect(run(f, s)).rejects.toBeInstanceOf(FreeeReceivableShapeError);
+    expect(syncReceivables).not.toHaveBeenCalled();
   });
 
   it("マスタの同期で、取引先のカナ名を attrs に残す", () => {
@@ -45,41 +62,64 @@ describe("freee の未決済の収入取引 → 請求の写し", () => {
     });
     expect(rows.map((r) => r.attrs)).toEqual([{ name_kana: "ｹﾝｼｮｳｺｷｬｸ" }, {}]);
   });
+});
 
-  it("未決済の収入取引を全ページ読んでから、まとめて写す（読み取りだけ）", async () => {
-    const all = Array.from({ length: 101 }, (_, i) => deal(i + 1));
-    const f = fakeFreee({ "/api/1/deals": (url) => ({ body: { deals: page(url, all), meta: { total_count: all.length } } }) });
-    const syncReceivables = vi.fn(async (_c: string, rows: unknown[]) => ({ upserted: rows.length, settled: 3 }));
-    const store = { loadPartnerKanaNames: async () => new Map(), syncReceivables } as unknown as FreeeSyncStore;
-    const r = await syncFreeeReceivables({
-      customerId: "c",
-      companyId: 900001,
-      accessToken: "t",
-      api: freeeReadApi({ fetch: f.fetch, counter: { calls: 0, limit: 10 } }),
-      store,
-    });
-    expect(r).toMatchObject({ fetched: 101, synced: 101, upserted: 101, settled: 3 });
-    expect(syncReceivables).toHaveBeenCalledTimes(1);
-    expect(f.calls.map((c) => [c.method, c.url.searchParams.get("type"), c.url.searchParams.get("status")])).toEqual([
-      ["GET", "income", "unsettled"],
-      ["GET", "income", "unsettled"],
-    ]);
+describe("一覧の全件性", () => {
+  it("ページが短くても件数が total_count に届かなければ失敗にし、何も写さない", async () => {
+    const f = fakeFreee({ "/api/1/deals": listRoute([deal(1), deal(2)], 3) });
+    const { s, syncReceivables } = store();
+    await expect(run(f, s)).rejects.toBeInstanceOf(FreeeIncompleteListError);
+    expect(syncReceivables).not.toHaveBeenCalled();
   });
 
-  it("予算が尽きたら何も写さない（途中まで写して決済済みと誤らない）", async () => {
+  it("読む間に対象がずれて同じ取引が2回出たら失敗にする", async () => {
     const all = Array.from({ length: 101 }, (_, i) => deal(i + 1));
-    const f = fakeFreee({ "/api/1/deals": (url) => ({ body: { deals: page(url, all), meta: { total_count: all.length } } }) });
-    const syncReceivables = vi.fn();
-    const store = { loadPartnerKanaNames: async () => new Map(), syncReceivables } as unknown as FreeeSyncStore;
-    await expect(
-      syncFreeeReceivables({
-        customerId: "c",
-        companyId: 1,
-        accessToken: "t",
-        api: freeeReadApi({ fetch: f.fetch, counter: { calls: 0, limit: 1 } }),
-        store,
+    // 2ページ目を読む前に先頭側の1件が消え、offset がずれて、1ページ目の取引がもう一度出る（件数は合っている）
+    const f = fakeFreee({
+      "/api/1/deals": (url) => ({
+        body: { deals: url.searchParams.get("offset") === "0" ? all.slice(0, 100) : [all[0]!], meta: { total_count: 101 } },
       }),
-    ).rejects.toThrow("上限");
+    });
+    const { s, syncReceivables } = store();
+    await expect(run(f, s)).rejects.toBeInstanceOf(FreeeIncompleteListError);
+    expect(syncReceivables).not.toHaveBeenCalled();
+  });
+});
+
+describe("一覧に出てこなかった既存の請求", () => {
+  it("1件ずつ取得し、決済済み・削除済みと確かめたものだけを決済済みにする。まだ未決済ならその内容で写す", async () => {
+    const f = fakeFreee({
+      "/api/1/deals": listRoute([deal(1)]),
+      "/api/1/deals/2": () => ({ body: { deal: { ...deal(2), status: "settled", due_amount: 0 } } }),
+      "/api/1/deals/3": () => ({ status: 404, body: {} }),
+      "/api/1/deals/4": () => ({ body: { deal: { ...deal(4), due_amount: 50000 } } }),
+    });
+    const { s, syncReceivables } = store([1, 2, 3, 4]);
+    const r = await run(f, s);
+    expect(r).toMatchObject({ fetched: 1, rechecked: 3, unconfirmed_missing: 0, settled: 2 });
+    const [, rows, settled, startedAt] = syncReceivables.mock.calls[0]!;
+    expect((rows as { source_id: number; open_amount: number }[]).map((x) => [x.source_id, x.open_amount])).toEqual([
+      [1, 220000],
+      [4, 50000],
+    ]);
+    expect(settled).toEqual([2, 3]);
+    expect(startedAt).toBe(NOW.toISOString());
+  });
+
+  it(`件数が ${MAX_RECEIVABLE_RECHECKS} を超えれば、1件ずつは確かめず、決済済みにせずに残す`, async () => {
+    const open = Array.from({ length: MAX_RECEIVABLE_RECHECKS + 1 }, (_, i) => i + 100);
+    const f = fakeFreee({ "/api/1/deals": listRoute([deal(1)]) });
+    const { s, syncReceivables } = store(open);
+    const r = await run(f, s);
+    expect(r).toMatchObject({ unconfirmed_missing: open.length, settled: 0 });
+    expect(syncReceivables.mock.calls[0]![2]).toEqual([]);
+    expect(f.calls).toHaveLength(1);
+  });
+
+  it("予算が尽きたら何も写さない", async () => {
+    const f = fakeFreee({ "/api/1/deals": listRoute([deal(1)]), "/api/1/deals/2": () => ({ body: { deal: { ...deal(2), status: "settled" } } }) });
+    const { s, syncReceivables } = store([2]);
+    await expect(run(f, s, 1)).rejects.toThrow("上限");
     expect(syncReceivables).not.toHaveBeenCalled();
   });
 });

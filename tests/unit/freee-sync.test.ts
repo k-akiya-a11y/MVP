@@ -135,6 +135,7 @@ describe("過去仕訳の取込（月ごとに書き、進み具合を一緒に�
       syncMasters: vi.fn(),
       loadPastEntryState: async () => ({ ...state, mastersSyncedAt: "2026-11-25T00:00:00Z" }),
       loadPartnerKanaNames: vi.fn(),
+      loadOpenReceivableSourceIds: vi.fn(),
       syncReceivables: vi.fn(),
       loadPartnerNames: async () => partnerNames,
       saveWalletables: vi.fn(),

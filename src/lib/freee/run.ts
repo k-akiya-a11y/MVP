@@ -1,10 +1,19 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { fetchAll } from "../supabase/fetch-all";
-import { FreeeApiError, FreeeCallBudgetExceeded, FreeeUnauthorizedError, freeeReadApi, type CallCounter, type FetchLike } from "./api";
+import {
+  FreeeApiError,
+  FreeeCallBudgetExceeded,
+  FreeeIncompleteListError,
+  FreeeUnauthorizedError,
+  freeeReadApi,
+  type CallCounter,
+  type FetchLike,
+} from "./api";
 import { refreshAccessToken, type FreeeOAuthConfig } from "./oauth";
 import {
   FreeeMastersNotSyncedError,
+  FreeeReceivableShapeError,
   FreeeSyncStuckError,
   syncFreeeMasters,
   syncFreeePastEntries,
@@ -58,7 +67,9 @@ export function safeSyncError(error: unknown): string {
     error instanceof FreeeTokenStoreError ||
     error instanceof FreeeSyncStoreError ||
     error instanceof FreeeSyncStuckError ||
-    error instanceof FreeeMastersNotSyncedError
+    error instanceof FreeeMastersNotSyncedError ||
+    error instanceof FreeeIncompleteListError ||
+    error instanceof FreeeReceivableShapeError
   ) {
     return error.message;
   }
@@ -145,8 +156,29 @@ export function supabaseFreeeSyncStore(service: SupabaseClient): FreeeSyncStore 
         parsed.map((r) => [r.freee_id, typeof r.attrs.name_kana === "string" && r.attrs.name_kana.trim() ? r.attrs.name_kana : r.name]),
       );
     },
-    async syncReceivables(customerId, rows: ReceivableRow[]) {
-      const { data, error } = await service.rpc("sync_receivables", { p_customer_id: customerId, p_rows: rows });
+    async loadOpenReceivableSourceIds(customerId) {
+      const rows = await fetchAll("請求", (from, to) =>
+        service
+          .from("receivables")
+          .select("source_id")
+          .eq("customer_id", customerId)
+          .eq("source", "freee_deal")
+          .gt("open_amount", 0)
+          .order("source_id")
+          .range(from, to),
+      );
+      return z
+        .array(z.object({ source_id: z.union([z.number(), z.string().regex(/^\d+$/)]).transform(Number) }))
+        .parse(rows)
+        .map((r) => r.source_id);
+    },
+    async syncReceivables(customerId, rows: ReceivableRow[], settledSourceIds, fetchStartedAt) {
+      const { data, error } = await service.rpc("sync_receivables", {
+        p_customer_id: customerId,
+        p_rows: rows,
+        p_settled_source_ids: settledSourceIds,
+        p_fetch_started_at: fetchStartedAt,
+      });
       if (error) throw new FreeeSyncStoreError(`請求の写しの更新に失敗しました${codeOf(error)}`);
       const r = z.array(z.object({ upserted: z.number().int().nonnegative(), settled: z.number().int().nonnegative() })).length(1).parse(data)[0]!;
       return r;

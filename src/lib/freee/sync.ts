@@ -250,7 +250,14 @@ export type ReceivableRow = {
 export type FreeeSyncStore = {
   /** 取引先の名前（カナ名があればカナ名）。⑤ の請求先の名前に使う */
   loadPartnerKanaNames(customerId: string): Promise<Map<number, string>>;
-  syncReceivables(customerId: string, rows: ReceivableRow[]): Promise<{ upserted: number; settled: number }>;
+  /** 写しで未決済（未決済額 > 0）の freee の取引 ID */
+  loadOpenReceivableSourceIds(customerId: string): Promise<number[]>;
+  syncReceivables(
+    customerId: string,
+    rows: ReceivableRow[],
+    settledSourceIds: number[],
+    fetchStartedAt: string,
+  ): Promise<{ upserted: number; settled: number }>;
   syncMasters(customerId: string, rows: MasterRow[]): Promise<{ upserted: number; madeUnavailable: number }>;
   saveWalletables(customerId: string, rows: WalletableRow[]): Promise<void>;
   loadSyncWallets(customerId: string): Promise<SyncWallet[]>;
@@ -471,20 +478,24 @@ export async function syncFreeeWalletTxns(args: {
 
 // ---- ⑤ 入金確認の請求の写し ----
 
-export type ReceivableCounts = { fetched: number; synced: number; skipped_bad_amount: number };
+/** 未決済の取引の金額の形が正しくない（未決済額が 0 以下・金額を超える）。同期全体を止める */
+export class FreeeReceivableShapeError extends Error {
+  constructor(dealId: number) {
+    super(`freee の取引（ID ${dealId}）の金額の形が想定と違うため、請求の同期を止めました（請求は更新していません）`);
+  }
+}
+
+/** 一覧に出てこなかった請求を1件ずつ確かめる上限。超えたら、決済済みにせずに残す */
+export const MAX_RECEIVABLE_RECHECKS = 30;
 
 /**
  * 未決済の収入取引を請求の写しの行にする。請求先の名前は取引先のカナ名（なければ名前）。
- * 未決済額が 0 以下・金額を超えるものは写さない（数を残す）。
+ * 金額の形が正しくない取引が1件でもあれば、同期全体を止める（その取引だけ除くと、既存の写しを決済済みと取り違えうるため）。
  */
-export function receivableRows(deals: FreeeUnsettledDeal[], partnerNames: ReadonlyMap<number, string>) {
-  const counts: ReceivableCounts = { fetched: deals.length, synced: 0, skipped_bad_amount: 0 };
+export function receivableRows(deals: Pick<FreeeUnsettledDeal, "id" | "issue_date" | "due_date" | "amount" | "due_amount" | "partner_id">[], partnerNames: ReadonlyMap<number, string>) {
   const rows: ReceivableRow[] = [];
   for (const d of deals) {
-    if (d.amount <= 0 || d.due_amount <= 0 || d.due_amount > d.amount) {
-      counts.skipped_bad_amount++;
-      continue;
-    }
+    if (d.amount <= 0 || d.due_amount <= 0 || d.due_amount > d.amount) throw new FreeeReceivableShapeError(d.id);
     rows.push({
       source_id: d.id,
       partner_id: d.partner_id ?? null,
@@ -495,21 +506,44 @@ export function receivableRows(deals: FreeeUnsettledDeal[], partnerNames: Readon
       open_amount: d.due_amount,
     });
   }
-  counts.synced = rows.length;
-  return { rows, counts };
+  return rows;
 }
 
-/** 未決済の収入取引を全件読んでから、請求の写しをまとめて置き換える（途中で書かない。予算が尽きたら何も書かずに失敗） */
+/**
+ * 未決済の収入取引を全件読んでから、請求の写しを更新する（途中で書かない。予算が尽きたら何も書かずに失敗）。
+ * - 一覧が全件だと確かめられなければ失敗（api.unsettledIncomeDeals）
+ * - 一覧に出てこなかった既存の未決済の写しは、1件ずつ取得して、決済済み・削除済みと確かめたものだけを決済済みにする
+ *   （まだ未決済ならその内容で写す）。件数が多ければ、決済済みにせずに残す（次回以降に確かめる）
+ * - 同期の開始時刻を渡し、DB はそれより新しい同期がすでに保存されていれば保存しない
+ */
 export async function syncFreeeReceivables(args: {
   customerId: string;
   companyId: number;
   accessToken: string;
   api: FreeeReadApi;
   store: FreeeSyncStore;
+  now?: () => Date;
 }) {
+  const fetchStartedAt = (args.now ?? (() => new Date()))().toISOString();
   const deals = await args.api.unsettledIncomeDeals(args.accessToken, args.companyId);
   const names = await args.store.loadPartnerKanaNames(args.customerId);
-  const { rows, counts } = receivableRows(deals, names);
-  const r = await args.store.syncReceivables(args.customerId, rows);
-  return { ...counts, upserted: r.upserted, settled: r.settled };
+  const rows = receivableRows(deals, names);
+  const listed = new Set(rows.map((r) => r.source_id));
+  const missing = (await args.store.loadOpenReceivableSourceIds(args.customerId)).filter((id) => !listed.has(id));
+  const settled: number[] = [];
+  let unconfirmed = 0;
+  if (missing.length > MAX_RECEIVABLE_RECHECKS) {
+    unconfirmed = missing.length;
+  } else {
+    for (const id of missing) {
+      const d = await args.api.deal(args.accessToken, args.companyId, id);
+      if (d === null || d.status === "settled" || d.due_amount === 0 || d.type !== "income") {
+        settled.push(id);
+      } else {
+        rows.push(...receivableRows([d], names));
+      }
+    }
+  }
+  const r = await args.store.syncReceivables(args.customerId, rows, settled, fetchStartedAt);
+  return { fetched: deals.length, rechecked: missing.length - unconfirmed, unconfirmed_missing: unconfirmed, upserted: r.upserted, settled: r.settled };
 }

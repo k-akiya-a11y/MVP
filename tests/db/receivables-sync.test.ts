@@ -32,36 +32,64 @@ async function inTx(fn: () => Promise<void>) {
     await client.query("rollback");
   }
 }
-const sync = (rows: unknown[]) =>
-  client.query<{ upserted: number; settled: number }>("select * from public.sync_receivables($1, $2::jsonb)", [CUSTOMER_A, JSON.stringify(rows)]);
+let clock = 0;
+/** 同期の開始時刻は呼ぶたびに進める（古い開始時刻は DB が拒否するため） */
+const sync = (rows: unknown[], settled: number[] = [], startedAt?: string) =>
+  client.query<{ upserted: number; settled: number }>("select * from public.sync_receivables($1, $2::jsonb, $3::bigint[], $4)", [
+    CUSTOMER_A,
+    JSON.stringify(rows),
+    settled,
+    startedAt ?? new Date(Date.UTC(2026, 11, 26, 0, 0, ++clock)).toISOString(),
+  ]);
+const open = async () =>
+  (
+    await client.query("select source_id::int as id, open_amount::int as open, version from public.receivables where customer_id = $1 order by source_id", [
+      CUSTOMER_A,
+    ])
+  ).rows;
 
 describe("請求の写しの同期（freee の未決済の収入取引）", () => {
-  it("取引 ID で上書きし（内容が変われば版が増える）、今回なかった未決済の写しは決済済み（未決済額0）にして残す", async () => {
+  it("取引 ID で上書きし（内容が変われば版が増える）、一覧になかっただけの写しは決済済みにしない", async () => {
     await inTx(async () => {
       expect((await sync([row(1), row(2)])).rows[0]).toEqual({ upserted: 2, settled: 0 });
-      expect((await sync([row(1, { open_amount: 100000 })])).rows[0]).toEqual({ upserted: 1, settled: 1 });
-      const r = await client.query(
-        "select source_id::int as id, open_amount::int as open, version from public.receivables where customer_id = $1 order by source_id",
-        [CUSTOMER_A],
-      );
-      expect(r.rows).toEqual([
+      expect((await sync([row(1, { open_amount: 100000 })])).rows[0]).toEqual({ upserted: 1, settled: 0 });
+      expect(await open()).toEqual([
         { id: 1, open: 100000, version: 2 },
-        { id: 2, open: 0, version: 2 },
+        { id: 2, open: 220000, version: 1 },
       ]);
     });
   });
 
-  it("形の正しくない行・同じ取引の2回の指定・接続していない顧客は拒否し、1件も書かない", async () => {
+  it("決済済みにするのは、確かめた取引 ID として渡されたものだけ（消さずに未決済額0）", async () => {
     await inTx(async () => {
-      expect(await expectQueryError(client, "select * from public.sync_receivables($1, $2::jsonb)", [CUSTOMER_A, JSON.stringify([row(1, { open_amount: 300000 })])])).toContain(
-        "形が正しくありません",
-      );
-      expect(await expectQueryError(client, "select * from public.sync_receivables($1, $2::jsonb)", [CUSTOMER_A, JSON.stringify([row(1), row(1)])])).toContain(
-        "2回含まれています",
-      );
-      expect(await expectQueryError(client, "select * from public.sync_receivables($1, '[]'::jsonb)", [CUSTOMER_B])).toContain("接続していない");
-      const n = await client.query("select count(*)::int as n from public.receivables where customer_id = $1", [CUSTOMER_A]);
-      expect(n.rows[0].n).toBe(0);
+      await sync([row(1), row(2), row(3)]);
+      expect((await sync([row(1)], [2])).rows[0]).toEqual({ upserted: 1, settled: 1 });
+      expect(await open()).toEqual([
+        { id: 1, open: 220000, version: 1 },
+        { id: 2, open: 0, version: 2 },
+        { id: 3, open: 220000, version: 1 },
+      ]);
+    });
+  });
+
+  it("並行する同期で、先に保存された同期より前に始まった同期は保存しない（古い取得結果で上書きしない）", async () => {
+    await inTx(async () => {
+      await sync([row(1, { open_amount: 100000 })], [], "2026-12-26T10:00:05Z");
+      expect(
+        await expectQueryError(client, "select * from public.sync_receivables($1, $2::jsonb, '{}', '2026-12-26T10:00:00Z')", [CUSTOMER_A, JSON.stringify([row(1)])]),
+      ).toContain("より新しい請求の同期");
+      expect(await open()).toEqual([{ id: 1, open: 100000, version: 1 }]);
+    });
+  });
+
+  it("形の正しくない行・同じ取引の2回の指定・未決済と決済済みの両方の指定・接続していない顧客は拒否し、1件も書かない", async () => {
+    await inTx(async () => {
+      const q = "select * from public.sync_receivables($1, $2::jsonb, $3::bigint[], now())";
+      expect(await expectQueryError(client, q, [CUSTOMER_A, JSON.stringify([row(1, { open_amount: 300000 })]), []])).toContain("形が正しくありません");
+      expect(await expectQueryError(client, q, [CUSTOMER_A, JSON.stringify([row(1), row(1)]), []])).toContain("2回含まれています");
+      expect(await expectQueryError(client, q, [CUSTOMER_A, JSON.stringify([row(1)]), [1]])).toContain("両方に含まれています");
+      expect(await expectQueryError(client, q, [CUSTOMER_B, "[]", []])).toContain("接続していない");
+      expect(await open()).toEqual([]);
     });
   });
 
@@ -70,7 +98,7 @@ describe("請求の写しの同期（freee の未決済の収入取引）", () =
     try {
       await client.query("select set_config('request.jwt.claim.sub', $1, true)", [STAFF_ID]);
       await client.query("set local role authenticated");
-      expect(await expectQueryError(client, "select * from public.sync_receivables($1, '[]'::jsonb)", [CUSTOMER_A])).toMatch(/permission denied/);
+      expect(await expectQueryError(client, "select * from public.sync_receivables($1, '[]'::jsonb, '{}', now())", [CUSTOMER_A])).toMatch(/permission denied/);
       expect(
         await expectQueryError(
           client,

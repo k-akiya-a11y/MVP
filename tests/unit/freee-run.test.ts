@@ -43,6 +43,7 @@ function deps(routes: Parameters<typeof fakeFreee>[0], over: { tokenExpiresAt?: 
     loadSyncWallets: async () => [],
     importWalletTxns: vi.fn(async (_c, _w, rows) => ({ inserted: rows.length, skipped: 0, suspected: 0 })),
     loadPartnerKanaNames: async () => new Map(),
+    loadOpenReceivableSourceIds: async () => [],
     syncReceivables: vi.fn(async (_c, rows) => ({ upserted: rows.length, settled: 0 })),
   };
   return { f, runs, d: { service, oauth, fetch: f.fetch, tokenStore, syncStore, runLog, today: "2026-10-20" } };
