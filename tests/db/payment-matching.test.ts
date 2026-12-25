@@ -188,6 +188,12 @@ describe("確定（1件）", () => {
       (r) => db.query("update public.receivables set open_amount = open_amount - 1 where id = $1", [r]),
       () => as(db, STAFF_ID, "select public.add_payer_alias($1, $2, 313)", [CUSTOMER_A, `テスト${randomUUID().slice(0, 6)}`]),
       () => db.query("update public.customers set payment_fee_tolerance = payment_fee_tolerance + 1 where id = $1", [CUSTOMER_A]),
+      // 同じ入金に当たりうる別の請求の追加・変更（判定は「ほかの請求の候補にもなるか」を見るので、古い入金済（候補）を確定させない）
+      () => receivable(db),
+      async () => {
+        const other = await db.query<{ id: string }>("select id from public.receivables where customer_id = $1 order by synced_at limit 1", [CUSTOMER_A]);
+        await db.query("update public.receivables set partner_name = partner_name || ' ' where id = $1", [other.rows[0]!.id]);
+      },
     ];
     for (const change of cases) {
       const d = await deposit(db);
@@ -383,6 +389,51 @@ describe("2つの接続", () => {
         await s1.end().catch(noop);
         await s2.end().catch(noop);
       }
+    }
+  });
+
+  it("(k) 口座の種類の変更が先に（未 commit で）ロックを持てば、確定は待ち、その後に指紋の違いで拒否される。逆順では変更が確定を待つ", async () => {
+    const wallet = (await db.query<{ id: string }>(
+      "insert into public.wallets (customer_id, kind, name) values ($1, 'bank_account', $2) returning id",
+      [CUSTOMER_A, `架空銀行K-${randomUUID().slice(0, 8)}`],
+    )).rows[0]!.id;
+    const d = await deposit(db, { wallet });
+    const r = await receivable(db);
+    const dec = await decide(db, r, "paid_candidate", d, [exact(d)]);
+    // 変更が先
+    let s1 = await session("pm-w1", STAFF_ID);
+    let s2 = await session("pm-w2");
+    try {
+      await s2.query("begin");
+      await s2.query("update public.wallets set kind = 'wallet' where id = $1", [wallet]);
+      await s1.query("set role authenticated");
+      const conf = settle(s1.query("select public.confirm_payment_match($1, null, 1)", [dec]));
+      await waitUntilBlocked(db, s1, s2);
+      await s2.query("commit");
+      const res = await conf;
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.e).toContain("変わりました");
+    } finally {
+      await s1.end().catch(noop);
+      await s2.end().catch(noop);
+    }
+    // 確定が先（種類を戻して判定し直す）
+    await db.query("update public.wallets set kind = 'bank_account' where id = $1", [wallet]);
+    const dec2 = await decide(db, r, "paid_candidate", d, [exact(d)]);
+    s1 = await session("pm-w3", STAFF_ID);
+    s2 = await session("pm-w4");
+    try {
+      await s1.query("begin");
+      await s1.query("set local role authenticated");
+      await s1.query("select public.confirm_payment_match($1, null, 1)", [dec2]);
+      const upd = settle(s2.query("update public.wallets set kind = 'wallet' where id = $1", [wallet]));
+      await waitUntilBlocked(db, s2, s1);
+      await s1.query("commit");
+      expect((await upd).ok).toBe(true);
+      expect(await activeMatches(r)).toBe(1);
+    } finally {
+      await s1.end().catch(noop);
+      await s2.end().catch(noop);
     }
   });
 
