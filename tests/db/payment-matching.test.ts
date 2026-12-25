@@ -159,12 +159,12 @@ describe("確定（1件）", () => {
     expect(await asError(db, STAFF_ID, "select public.confirm_payment_match($1, $2, 1)", [dec, other])).toContain("候補にありません");
     expect(await asError(db, STAFF_ID, "select public.confirm_payment_match($1, $2, 1)", [dec, nameless])).toContain("確認必要");
     expect(await asError(db, STAFF_ID, "select public.confirm_payment_match($1, null, 1)", [dec])).toContain("入金を選んで");
+    // カードの入金は判定の期間の入金ではない（指紋は変わらず、候補にもない）
+    const cardDep = await deposit(db, { wallet: WALLET_A_CARD });
+    expect(await asError(db, STAFF_ID, "select public.confirm_payment_match($1, $2, 1)", [dec, cardDep])).toContain("候補にありません");
     // 重複の疑いにされた入金は、指紋が変わるので確定できない
     await db.query("update public.bank_transactions set status = 'duplicate_suspected', duplicate_of_id = $2 where id = $1", [good, other]);
     expect(await asError(db, STAFF_ID, "select public.confirm_payment_match($1, $2, 1)", [dec, good])).toContain("変わりました");
-    // 他顧客の入金・カードの入金は候補に入らない（判定の期間の入金ではない）
-    const cardDep = await deposit(db, { wallet: WALLET_A_CARD });
-    expect(await asError(db, STAFF_ID, "select public.confirm_payment_match($1, $2, 1)", [dec, cardDep])).toContain("候補にありません");
     expect(await activeMatches(r)).toBe(0);
   });
 

@@ -185,7 +185,8 @@ $$;
 create trigger receivables_bump_version before update on public.receivables
   for each row execute function public.bump_receivable_version();
 
--- 指紋の入力を変える書込は、顧客単位のロックを取る（確定と順序を決めるため）
+-- 指紋の入力を変える書込は、顧客単位のロックを取る（確定と順序を決めるため）。
+-- 条件はトリガーの WHEN ではなく関数の中で判定する（WHEN の式はダンプ・復元で表記が変わり、復元の照合テストと合わなくなるため）
 create function public.lock_customer_on_payment_input()
 returns trigger
 language plpgsql
@@ -193,28 +194,38 @@ security definer
 set search_path = ''
 as $$
 begin
-  perform public.lock_customer_for_payments(case when tg_op = 'DELETE' then old.customer_id else new.customer_id end);
-  return case when tg_op = 'DELETE' then old else new end;
+  if tg_table_name = 'customers' then
+    -- 顧客の設定（手数料の許容幅・猶予日数）が変わるときだけ
+    if (new.payment_fee_tolerance, new.payment_grace_days) is distinct from (old.payment_fee_tolerance, old.payment_grace_days) then
+      perform public.lock_customer_for_payments(new.id);
+    end if;
+    return new;
+  end if;
+  if tg_op = 'DELETE' then
+    perform public.lock_customer_for_payments(old.customer_id);
+    return old;
+  end if;
+  if tg_table_name = 'bank_transactions' and tg_op = 'UPDATE' then
+    -- 明細の更新は、指紋に入る列か、重複の状態が変わるときだけ（承認などの状態の変更ではロックしない）
+    if (new.txn_date, new.amount, new.direction, new.description, new.wallet_id)
+         is not distinct from (old.txn_date, old.amount, old.direction, old.description, old.wallet_id)
+       and (new.status in ('duplicate_suspected', 'duplicate')) is not distinct from (old.status in ('duplicate_suspected', 'duplicate')) then
+      return new;
+    end if;
+  end if;
+  perform public.lock_customer_for_payments(new.customer_id);
+  return new;
 end;
 $$;
 revoke all on function public.lock_customer_on_payment_input() from public, anon, authenticated;
--- 明細: 挿入と、指紋に入る列・状態（重複の疑い・重複）が変わる更新
-create trigger bank_transactions_payment_lock_ins before insert on public.bank_transactions
+create trigger bank_transactions_payment_lock before insert or update on public.bank_transactions
   for each row execute function public.lock_customer_on_payment_input();
-create trigger bank_transactions_payment_lock_upd before update on public.bank_transactions
-  for each row
-  when ((new.txn_date, new.amount, new.direction, new.description, new.wallet_id)
-          is distinct from (old.txn_date, old.amount, old.direction, old.description, old.wallet_id)
-        or (new.status in ('duplicate_suspected', 'duplicate')) is distinct from (old.status in ('duplicate_suspected', 'duplicate')))
-  execute function public.lock_customer_on_payment_input();
 create trigger receivables_payment_lock before insert or update or delete on public.receivables
   for each row execute function public.lock_customer_on_payment_input();
 create trigger payer_aliases_payment_lock before insert on public.payer_aliases
   for each row execute function public.lock_customer_on_payment_input();
 create trigger customers_payment_settings_lock before update on public.customers
-  for each row
-  when ((new.payment_fee_tolerance, new.payment_grace_days) is distinct from (old.payment_fee_tolerance, old.payment_grace_days))
-  execute function public.lock_customer_on_payment_input();
+  for each row execute function public.lock_customer_on_payment_input();
 
 -- ---- 入力と指紋 ----
 
