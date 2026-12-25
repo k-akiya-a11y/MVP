@@ -250,14 +250,14 @@ export type ReceivableRow = {
 export type FreeeSyncStore = {
   /** 取引先の名前（カナ名があればカナ名）。⑤ の請求先の名前に使う */
   loadPartnerKanaNames(customerId: string): Promise<Map<number, string>>;
-  /** 写しで未決済（未決済額 > 0）の freee の取引 ID */
+  /** 写しで未決済（未決済額 > 0）・freee から消えていない取引 ID。一覧に出てこなかったときの確認の順（確認日時の古い順） */
   loadOpenReceivableSourceIds(customerId: string): Promise<number[]>;
   syncReceivables(
     customerId: string,
     rows: ReceivableRow[],
-    settledSourceIds: number[],
+    ids: { settled: number[]; removed: number[]; checked: number[] },
     fetchStartedAt: string,
-  ): Promise<{ upserted: number; settled: number }>;
+  ): Promise<{ upserted: number; settled: number; removed: number }>;
   syncMasters(customerId: string, rows: MasterRow[]): Promise<{ upserted: number; madeUnavailable: number }>;
   saveWalletables(customerId: string, rows: WalletableRow[]): Promise<void>;
   loadSyncWallets(customerId: string): Promise<SyncWallet[]>;
@@ -485,7 +485,7 @@ export class FreeeReceivableShapeError extends Error {
   }
 }
 
-/** 一覧に出てこなかった請求を1件ずつ確かめる上限。超えたら、決済済みにせずに残す */
+/** 一覧に出てこなかった請求を、1回の同期で1件ずつ確かめる上限。残りは次回以降（確認日時の古い順に進む） */
 export const MAX_RECEIVABLE_RECHECKS = 30;
 
 /**
@@ -512,8 +512,9 @@ export function receivableRows(deals: Pick<FreeeUnsettledDeal, "id" | "issue_dat
 /**
  * 未決済の収入取引を全件読んでから、請求の写しを更新する（途中で書かない。予算が尽きたら何も書かずに失敗）。
  * - 一覧が全件だと確かめられなければ失敗（api.unsettledIncomeDeals）
- * - 一覧に出てこなかった既存の未決済の写しは、1件ずつ取得して、決済済み・削除済みと確かめたものだけを決済済みにする
- *   （まだ未決済ならその内容で写す）。件数が多ければ、決済済みにせずに残す（次回以降に確かめる）
+ * - 一覧に出てこなかった既存の未決済の写しは、確認日時の古い順に上限件数まで1件ずつ取得する。決済済み（未決済額0）と
+ *   確かめたものだけを決済済みにし、まだ未決済ならその内容で写す。404・収入でなくなったものは入金の証拠ではないので
+ *   決済済みにせず「freee から消えた」として判定から外す。上限を超えた分は残り件数を返し、次回以降に確かめる
  * - 同期の開始時刻を渡し、DB はそれより新しい同期がすでに保存されていれば保存しない
  */
 export async function syncFreeeReceivables(args: {
@@ -531,19 +532,25 @@ export async function syncFreeeReceivables(args: {
   const listed = new Set(rows.map((r) => r.source_id));
   const missing = (await args.store.loadOpenReceivableSourceIds(args.customerId)).filter((id) => !listed.has(id));
   const settled: number[] = [];
-  let unconfirmed = 0;
-  if (missing.length > MAX_RECEIVABLE_RECHECKS) {
-    unconfirmed = missing.length;
-  } else {
-    for (const id of missing) {
-      const d = await args.api.deal(args.accessToken, args.companyId, id);
-      if (d === null || d.status === "settled" || d.due_amount === 0 || d.type !== "income") {
-        settled.push(id);
-      } else {
-        rows.push(...receivableRows([d], names));
-      }
+  const removed: number[] = [];
+  const checked = missing.slice(0, MAX_RECEIVABLE_RECHECKS);
+  for (const id of checked) {
+    const d = await args.api.deal(args.accessToken, args.companyId, id);
+    if (d === null || d.type !== "income") {
+      removed.push(id);
+    } else if (d.status === "settled" || d.due_amount === 0) {
+      settled.push(id);
+    } else {
+      rows.push(...receivableRows([d], names));
     }
   }
-  const r = await args.store.syncReceivables(args.customerId, rows, settled, fetchStartedAt);
-  return { fetched: deals.length, rechecked: missing.length - unconfirmed, unconfirmed_missing: unconfirmed, upserted: r.upserted, settled: r.settled };
+  const r = await args.store.syncReceivables(args.customerId, rows, { settled, removed, checked }, fetchStartedAt);
+  return {
+    fetched: deals.length,
+    rechecked: checked.length,
+    unconfirmed_missing: missing.length - checked.length,
+    upserted: r.upserted,
+    settled: r.settled,
+    removed: r.removed,
+  };
 }

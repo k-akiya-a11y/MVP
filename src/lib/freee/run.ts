@@ -164,6 +164,8 @@ export function supabaseFreeeSyncStore(service: SupabaseClient): FreeeSyncStore 
           .eq("customer_id", customerId)
           .eq("source", "freee_deal")
           .gt("open_amount", 0)
+          .is("removed_at", null)
+          .order("missing_checked_at", { ascending: true, nullsFirst: true })
           .order("source_id")
           .range(from, to),
       );
@@ -172,15 +174,20 @@ export function supabaseFreeeSyncStore(service: SupabaseClient): FreeeSyncStore 
         .parse(rows)
         .map((r) => r.source_id);
     },
-    async syncReceivables(customerId, rows: ReceivableRow[], settledSourceIds, fetchStartedAt) {
+    async syncReceivables(customerId, rows: ReceivableRow[], ids, fetchStartedAt) {
       const { data, error } = await service.rpc("sync_receivables", {
         p_customer_id: customerId,
         p_rows: rows,
-        p_settled_source_ids: settledSourceIds,
+        p_settled_source_ids: ids.settled,
+        p_removed_source_ids: ids.removed,
+        p_checked_source_ids: ids.checked,
         p_fetch_started_at: fetchStartedAt,
       });
       if (error) throw new FreeeSyncStoreError(`請求の写しの更新に失敗しました${codeOf(error)}`);
-      const r = z.array(z.object({ upserted: z.number().int().nonnegative(), settled: z.number().int().nonnegative() })).length(1).parse(data)[0]!;
+      const r = z
+        .array(z.object({ upserted: z.number().int().nonnegative(), settled: z.number().int().nonnegative(), removed: z.number().int().nonnegative() }))
+        .length(1)
+        .parse(data)[0]!;
       return r;
     },
     async loadPastEntryState(customerId) {

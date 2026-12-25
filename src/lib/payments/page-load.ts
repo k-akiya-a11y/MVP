@@ -45,6 +45,7 @@ export async function loadPaymentsPage(client: SupabaseClient, customerId: strin
         .from("receivables")
         .select("id, partner_name, issue_date, due_date, amount, open_amount")
         .eq("customer_id", customerId)
+        .is("removed_at", null)
         .order("issue_date")
         .order("id")
         .range(f, t),
