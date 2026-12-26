@@ -43,7 +43,8 @@ describe("作業時間の記録", () => {
       await client.query("select set_config('request.jwt.claim.sub', $1, true)", [STAFF_ID]);
       await client.query("set local role authenticated");
       expect(await expectQueryError(client, "select public.record_work_time($1, 'other', 'before', '2999-01-01', 10, null, null)", [CUSTOMER_A])).toContain("未来の日付");
-      await expect(record(CUSTOMER_A, "before", "2026-11-10", 0)).rejects.toThrow();
+      // 失敗する文はセーブポイントで包む（トランザクションを壊さない）
+      await expectQueryError(client, "select public.record_work_time($1, 'other', 'before', '2026-11-10', 0, null, null)", [CUSTOMER_A]);
       const before = (await record(CUSTOMER_A, null, "2026-11-30")).rows[0]!.id;
       const after = (await record(CUSTOMER_A, null, "2026-12-01")).rows[0]!.id;
       const r = await client.query("select id, phase from public.work_time_logs where id = any($1::uuid[])", [[before, after]]);
@@ -57,7 +58,7 @@ describe("作業時間の記録", () => {
     await as(STAFF_ID, async () => {
       const { id } = (await record()).rows[0]!;
       await client.query("select public.cancel_work_time($1)", [id]);
-      await expect(client.query("select public.cancel_work_time($1)", [id])).rejects.toThrow();
+      expect(await expectQueryError(client, "select public.cancel_work_time($1)", [id])).toContain("すでに取り消されています");
       const k = await client.query("select minutes_before from public.kpi_monthly($1, '2026-11-01', '2026-11-01')", [CUSTOMER_A]);
       expect(Number(k.rows[0].minutes_before)).toBe(0);
     });

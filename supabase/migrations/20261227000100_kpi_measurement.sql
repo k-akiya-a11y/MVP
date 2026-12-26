@@ -112,6 +112,9 @@ begin
   if not found then
     raise exception '作業時間の記録が見つかりません';
   end if;
+  if exists (select 1 from public.work_time_logs where corrects_id = p_log_id) then
+    raise exception 'この記録はすでに取り消されています';
+  end if;
   if auth.uid() is null or not public.can_access_customer(v_log.customer_id)
      or (v_log.staff_id <> auth.uid() and not public.is_admin()) then
     raise exception '自分の記録だけを取り消せます（管理者はすべて）' using errcode = 'insufficient_privilege';
@@ -169,6 +172,9 @@ begin
   select customer_id into v_customer from public.monthly_closes where id = p_close_id and corrects_id is null;
   if not found then
     raise exception '完了日の記録が見つかりません';
+  end if;
+  if exists (select 1 from public.monthly_closes where corrects_id = p_close_id) then
+    raise exception 'この記録はすでに取り消されています';
   end if;
   insert into public.monthly_closes (customer_id, recorded_by, corrects_id) values (v_customer, auth.uid(), p_close_id)
   returning id into v_id;

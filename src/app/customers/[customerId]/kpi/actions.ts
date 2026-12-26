@@ -11,7 +11,7 @@ export type KpiActionResult = { ok: true } | { ok: false; error: string };
 const uuid = z.string().uuid();
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
-const KNOWN = ["担当外", "未来の日付", "使えない文字", "見つかりません", "自分の記録だけ", "管理者だけ", "正しく入れてください", "すでに記録されています"];
+const KNOWN = ["担当外", "未来の日付", "使えない文字", "見つかりません", "自分の記録だけ", "管理者だけ", "正しく入れてください", "すでに記録されています", "すでに取り消されています"];
 const safe = (m: string) => (KNOWN.some((k) => m.includes(k)) ? m : "記録できませんでした。入力を確かめてやり直してください");
 
 const workSchema = z.object({
