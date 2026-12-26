@@ -65,6 +65,30 @@ describe("作業時間の記録", () => {
   });
 });
 
+describe("取り消しの応答", () => {
+  it("担当外の記録と存在しない記録の取り消しは、同じ応答になる（存在や取消済みの状態を漏らさない）", async () => {
+    await client.query("begin");
+    try {
+      // 担当外（顧客B）の記録を管理者として作り、取消済みにしておく
+      await client.query("select set_config('request.jwt.claim.sub', $1, true)", [ADMIN_ID]);
+      await client.query("set local role authenticated");
+      const other = (
+        await client.query<{ id: string }>("select public.record_work_time($1, 'other', 'before', '2026-11-10', 10, null, null) as id", [CUSTOMER_B])
+      ).rows[0]!.id;
+      await client.query("select public.cancel_work_time($1)", [other]);
+      await client.query("reset role");
+      await client.query("select set_config('request.jwt.claim.sub', $1, true)", [STAFF_ID]);
+      await client.query("set local role authenticated");
+      const outOfScope = await expectQueryError(client, "select public.cancel_work_time($1)", [other]);
+      const missing = await expectQueryError(client, "select public.cancel_work_time($1)", ["00000000-0000-4000-8000-00000000dead"]);
+      expect(outOfScope).toBe(missing);
+      expect(missing).toContain("見つかりません");
+    } finally {
+      await client.query("rollback");
+    }
+  });
+});
+
 describe("KPI", () => {
   it("作業時間を導入前・導入後に分けて月ごとに合計し、確認の記録から割合を千分率で出す。担当外は拒否", async () => {
     await client.query("begin");

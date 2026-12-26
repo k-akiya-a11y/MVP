@@ -11,8 +11,18 @@ export type KpiActionResult = { ok: true } | { ok: false; error: string };
 const uuid = z.string().uuid();
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
-const KNOWN = ["担当外", "未来の日付", "使えない文字", "見つかりません", "自分の記録だけ", "管理者だけ", "正しく入れてください", "すでに記録されています", "すでに取り消されています"];
-const safe = (m: string) => (KNOWN.some((k) => m.includes(k)) ? m : "記録できませんでした。入力を確かめてやり直してください");
+// DB の拒否文は、含まれる語で判別して、この表の固定の文言に置き換える（DB の文をそのまま出さない。付加情報が出ないように）
+const KNOWN: [string, string][] = [
+  ["担当外", "担当外の顧客の作業時間は記録できません"],
+  ["未来の日付", "作業した日を正しく入れてください（未来の日付は入れられません）"],
+  ["見つかりません", "記録が見つかりません"],
+  ["自分の記録だけ", "自分の記録だけを取り消せます（管理者はすべて）"],
+  ["管理者だけ", "この操作は管理者だけが行えます"],
+  ["完了日を正しく", "完了日を正しく入れてください（対象の月の初日以降、今日まで）"],
+  ["すでに記録されています", "この月の完了日はすでに記録されています（直すときは先に取り消してください）"],
+  ["すでに取り消されています", "この記録はすでに取り消されています"],
+];
+const safe = (m: string) => KNOWN.find(([k]) => m.includes(k))?.[1] ?? "記録できませんでした。入力を確かめてやり直してください";
 
 const workSchema = z.object({
   category: z.enum(Object.keys(WORK_CATEGORIES) as [keyof typeof WORK_CATEGORIES, ...(keyof typeof WORK_CATEGORIES)[]]),

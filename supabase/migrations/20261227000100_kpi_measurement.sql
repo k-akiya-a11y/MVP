@@ -108,16 +108,20 @@ declare
   v_log public.work_time_logs%rowtype;
   v_id uuid;
 begin
-  select * into v_log from public.work_time_logs where id = p_log_id and corrects_id is null;
+  -- 担当範囲を先に確かめる。担当外の記録と存在しない記録は、同じ応答にする（存在や状態を漏らさない）
+  if auth.uid() is null or not exists (select 1 from public.staff_members where user_id = auth.uid()) then
+    raise exception '作業時間の記録が見つかりません';
+  end if;
+  select * into v_log from public.work_time_logs w
+  where w.id = p_log_id and w.corrects_id is null and public.can_access_customer(w.customer_id);
   if not found then
     raise exception '作業時間の記録が見つかりません';
   end if;
+  if v_log.staff_id <> auth.uid() and not public.is_admin() then
+    raise exception '自分の記録だけを取り消せます（管理者はすべて）' using errcode = 'insufficient_privilege';
+  end if;
   if exists (select 1 from public.work_time_logs where corrects_id = p_log_id) then
     raise exception 'この記録はすでに取り消されています';
-  end if;
-  if auth.uid() is null or not public.can_access_customer(v_log.customer_id)
-     or (v_log.staff_id <> auth.uid() and not public.is_admin()) then
-    raise exception '自分の記録だけを取り消せます（管理者はすべて）' using errcode = 'insufficient_privilege';
   end if;
   insert into public.work_time_logs (customer_id, staff_id, corrects_id) values (v_log.customer_id, auth.uid(), p_log_id)
   returning id into v_id;

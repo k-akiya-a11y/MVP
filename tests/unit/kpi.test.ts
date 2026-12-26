@@ -66,6 +66,9 @@ describe("作業時間の記録の操作", async () => {
   it("DB の固定の拒否文だけを出し、それ以外のエラー文は出さない", async () => {
     rpc.mockResolvedValue({ data: null, error: { message: "担当外の顧客の作業時間は記録できません" } });
     expect(await actions.cancelWorkTime(C, C)).toEqual({ ok: false, error: "担当外の顧客の作業時間は記録できません" });
+    // 固定の文言に外部の詳細が付いていても、表の固定の文言だけを出す
+    rpc.mockResolvedValue({ data: null, error: { message: "この記録はすでに取り消されています DETAIL: SECRET-extra" } });
+    expect(await actions.cancelWorkTime(C, C)).toEqual({ ok: false, error: "この記録はすでに取り消されています" });
     rpc.mockResolvedValue({ data: null, error: { message: "boom SECRET-detail" } });
     expect(JSON.stringify(await actions.recordMonthlyClose(C, "2026-11", "2026-12-10"))).not.toContain("SECRET");
   });
