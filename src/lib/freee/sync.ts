@@ -1,5 +1,12 @@
 import { partnerKey } from "../retrieval/normalize";
-import { FreeeCallBudgetExceeded, type FreeeDeal, type FreeeMasters, type FreeeReadApi, type FreeeWalletTxn } from "./api";
+import {
+  FreeeCallBudgetExceeded,
+  type FreeeDeal,
+  type FreeeMasters,
+  type FreeeReadApi,
+  type FreeeUnsettledDeal,
+  type FreeeWalletTxn,
+} from "./api";
 
 /** マスタを同期する前に過去仕訳を取り込もうとした */
 export class FreeeMastersNotSyncedError extends Error {
@@ -40,7 +47,14 @@ export function masterRows(m: FreeeMasters): MasterRow[] {
       available: a.available ?? true,
       attrs: typeof a.default_tax_code === "number" ? { default_tax_code: a.default_tax_code } : {},
     })),
-    ...m.partners.map((p) => ({ kind: "partner" as const, freee_id: p.id, name: p.name, available: p.available ?? true, attrs: {} })),
+    ...m.partners.map((p) => ({
+      kind: "partner" as const,
+      freee_id: p.id,
+      name: p.name,
+      available: p.available ?? true,
+      // カナ名は、⑤ 入金確認で振込名義（半角カナが多い）と照らすために持つ
+      attrs: p.name_kana ? { name_kana: p.name_kana } : {},
+    })),
     ...m.items.map((i) => ({ kind: "item" as const, freee_id: i.id, name: i.name, available: i.available ?? true, attrs: {} })),
     ...m.sections.map((s) => ({ kind: "section" as const, freee_id: s.id, name: s.name, available: s.available ?? true, attrs: {} })),
     ...m.tags.map((t) => ({ kind: "tag" as const, freee_id: t.id, name: t.name, available: true, attrs: {} })),
@@ -223,7 +237,27 @@ export type WalletTxnRow = {
   balance: number | null;
 };
 
+export type ReceivableRow = {
+  source_id: number;
+  partner_id: number | null;
+  partner_name: string | null;
+  issue_date: string;
+  due_date: string | null;
+  amount: number;
+  open_amount: number;
+};
+
 export type FreeeSyncStore = {
+  /** 取引先の名前（カナ名があればカナ名）。⑤ の請求先の名前に使う */
+  loadPartnerKanaNames(customerId: string): Promise<Map<number, string>>;
+  /** 写しで未決済（未決済額 > 0）・freee から消えていない取引 ID。一覧に出てこなかったときの確認の順（確認日時の古い順） */
+  loadOpenReceivableSourceIds(customerId: string): Promise<number[]>;
+  syncReceivables(
+    customerId: string,
+    rows: ReceivableRow[],
+    ids: { settled: number[]; removed: number[]; checked: number[] },
+    fetchStartedAt: string,
+  ): Promise<{ upserted: number; settled: number; removed: number }>;
   syncMasters(customerId: string, rows: MasterRow[]): Promise<{ upserted: number; madeUnavailable: number }>;
   saveWalletables(customerId: string, rows: WalletableRow[]): Promise<void>;
   loadSyncWallets(customerId: string): Promise<SyncWallet[]>;
@@ -440,4 +474,83 @@ export async function syncFreeeWalletTxns(args: {
     total.suspected += r.suspected;
   }
   return { ...total, stoppedByCallLimit: false };
+}
+
+// ---- ⑤ 入金確認の請求の写し ----
+
+/** 未決済の取引の金額の形が正しくない（未決済額が 0 以下・金額を超える）。同期全体を止める */
+export class FreeeReceivableShapeError extends Error {
+  constructor(dealId: number) {
+    super(`freee の取引（ID ${dealId}）の金額の形が想定と違うため、請求の同期を止めました（請求は更新していません）`);
+  }
+}
+
+/** 一覧に出てこなかった請求を、1回の同期で1件ずつ確かめる上限。残りは次回以降（確認日時の古い順に進む） */
+export const MAX_RECEIVABLE_RECHECKS = 30;
+
+/**
+ * 未決済の収入取引を請求の写しの行にする。請求先の名前は取引先のカナ名（なければ名前）。
+ * 金額の形が正しくない取引が1件でもあれば、同期全体を止める（その取引だけ除くと、既存の写しを決済済みと取り違えうるため）。
+ */
+export function receivableRows(deals: Pick<FreeeUnsettledDeal, "id" | "issue_date" | "due_date" | "amount" | "due_amount" | "partner_id">[], partnerNames: ReadonlyMap<number, string>) {
+  const rows: ReceivableRow[] = [];
+  for (const d of deals) {
+    if (d.amount <= 0 || d.due_amount <= 0 || d.due_amount > d.amount) throw new FreeeReceivableShapeError(d.id);
+    rows.push({
+      source_id: d.id,
+      partner_id: d.partner_id ?? null,
+      partner_name: d.partner_id ? (partnerNames.get(d.partner_id) ?? null) : null,
+      issue_date: d.issue_date,
+      due_date: d.due_date ?? null,
+      amount: d.amount,
+      open_amount: d.due_amount,
+    });
+  }
+  return rows;
+}
+
+/**
+ * 未決済の収入取引を全件読んでから、請求の写しを更新する（途中で書かない。予算が尽きたら何も書かずに失敗）。
+ * - 一覧が全件だと確かめられなければ失敗（api.unsettledIncomeDeals）
+ * - 一覧に出てこなかった既存の未決済の写しは、確認日時の古い順に上限件数まで1件ずつ取得する。決済済み（未決済額0）と
+ *   確かめたものだけを決済済みにし、まだ未決済ならその内容で写す。404・収入でなくなったものは入金の証拠ではないので
+ *   決済済みにせず「freee から消えた」として判定から外す。上限を超えた分は残り件数を返し、次回以降に確かめる
+ * - 同期の開始時刻を渡し、DB はそれより新しい同期がすでに保存されていれば保存しない
+ */
+export async function syncFreeeReceivables(args: {
+  customerId: string;
+  companyId: number;
+  accessToken: string;
+  api: FreeeReadApi;
+  store: FreeeSyncStore;
+  now?: () => Date;
+}) {
+  const fetchStartedAt = (args.now ?? (() => new Date()))().toISOString();
+  const deals = await args.api.unsettledIncomeDeals(args.accessToken, args.companyId);
+  const names = await args.store.loadPartnerKanaNames(args.customerId);
+  const rows = receivableRows(deals, names);
+  const listed = new Set(rows.map((r) => r.source_id));
+  const missing = (await args.store.loadOpenReceivableSourceIds(args.customerId)).filter((id) => !listed.has(id));
+  const settled: number[] = [];
+  const removed: number[] = [];
+  const checked = missing.slice(0, MAX_RECEIVABLE_RECHECKS);
+  for (const id of checked) {
+    const d = await args.api.deal(args.accessToken, args.companyId, id);
+    if (d === null || d.type !== "income") {
+      removed.push(id);
+    } else if (d.status === "settled" || d.due_amount === 0) {
+      settled.push(id);
+    } else {
+      rows.push(...receivableRows([d], names));
+    }
+  }
+  const r = await args.store.syncReceivables(args.customerId, rows, { settled, removed, checked }, fetchStartedAt);
+  return {
+    fetched: deals.length,
+    rechecked: checked.length,
+    unconfirmed_missing: missing.length - checked.length,
+    upserted: r.upserted,
+    settled: r.settled,
+    removed: r.removed,
+  };
 }

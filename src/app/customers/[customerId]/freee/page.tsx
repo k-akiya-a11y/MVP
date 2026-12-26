@@ -21,7 +21,7 @@ const RESULT_MESSAGE: Record<string, string> = {
 };
 const STATUS_LABEL: Record<string, string> = { active: "接続中", needs_reauth: "再認可が必要" };
 const RUN_STATUS: Record<string, string> = { running: "実行中", completed: "完了", failed: "失敗" };
-const KIND: Record<string, string> = { masters: "マスタ", wallet_txns: "口座明細", past_entries: "過去仕訳" };
+const KIND: Record<string, string> = { masters: "マスタ", wallet_txns: "口座明細", receivables: "請求（未決済）", past_entries: "過去仕訳" };
 const WALLET_KIND: Record<string, string> = { bank_account: "銀行口座", credit_card: "クレジットカード", wallet: "その他の口座" };
 
 export default async function FreeePage({
