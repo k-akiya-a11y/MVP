@@ -51,6 +51,8 @@ export default async function CustomerReviewPage({ params }: { params: Promise<{
         {" / "}
         <Link href={`/customers/${customerId}/freee`}>freee 連携</Link>
         {" / "}
+        <Link href={`/customers/${customerId}/kpi`}>作業時間の記録とKPI</Link>
+        {" / "}
         <Link href={`/customers/${customerId}/past-quality`}>過去仕訳の科目の揺れを確認する</Link>
         {" / "}
         <Link href={`/customers/${customerId}/rules`}>顧客ルールを確認・編集する</Link>
