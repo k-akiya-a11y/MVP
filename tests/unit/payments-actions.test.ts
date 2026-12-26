@@ -48,6 +48,9 @@ describe("入金確認の操作", async () => {
   it("DB の固定の拒否文はそのまま出し、それ以外のエラー文は出さない", async () => {
     createUserClientMock.mockResolvedValue(client({ rpc: { error: { message: "この判定は古くなりました。画面を読み直してください" } } }));
     expect(await actions.confirmMatch(C, DEC, null, 3)).toEqual({ ok: false, error: "この判定は古くなりました。画面を読み直してください" });
+    // 固定の文言に付加情報が付いていても、表の固定の文言だけを出す
+    createUserClientMock.mockResolvedValue(client({ rpc: { error: { message: `この判定は古くなりました。画面を読み直してください DETAIL: ${SECRET}` } } }));
+    expect(await actions.confirmMatch(C, DEC, null, 3)).toEqual({ ok: false, error: "この判定は古くなりました。画面を読み直してください" });
     createUserClientMock.mockResolvedValue(client({ rpc: { error: { message: `boom ${SECRET}` } } }));
     const r = await actions.confirmMatch(C, DEC, null, 3);
     expect(r.ok).toBe(false);
