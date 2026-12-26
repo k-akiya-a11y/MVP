@@ -84,9 +84,7 @@ begin
   if p_worked_on is null or p_worked_on > (now() at time zone 'Asia/Tokyo')::date then
     raise exception '作業した日を正しく入れてください（未来の日付は入れられません）';
   end if;
-  if p_note is not null and position(chr(0) in p_note) > 0 then
-    raise exception 'メモに使えない文字が含まれています';
-  end if;
+  -- メモの NUL は PostgreSQL の text に入らない（受け取る時点で拒否される）。アプリでも事前に断る
   if v_phase is null then
     select go_live_on into v_go_live from public.customers where id = p_customer_id;
     v_phase := case when v_go_live is not null and p_worked_on >= v_go_live then 'after' else 'before' end;
