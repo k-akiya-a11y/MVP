@@ -63,6 +63,18 @@ describe("作業時間の記録の操作", async () => {
     expect(rpc).not.toHaveBeenCalled();
   });
 
+  it("導入日は管理者の DB の関数に渡す。空は未設定（null）。形の違う日付は送らない", async () => {
+    expect(await actions.setGoLive(C, "2027-01-04")).toEqual({ ok: true });
+    expect(rpc).toHaveBeenLastCalledWith("set_customer_go_live", { p_customer_id: C, p_go_live_on: "2027-01-04" });
+    await actions.setGoLive(C, "");
+    expect(rpc).toHaveBeenLastCalledWith("set_customer_go_live", { p_customer_id: C, p_go_live_on: null });
+    rpc.mockClear();
+    expect((await actions.setGoLive(C, "2027/01/04")).ok).toBe(false);
+    expect(rpc).not.toHaveBeenCalled();
+    rpc.mockResolvedValue({ data: null, error: { message: "導入日は管理者だけが設定できます SECRET" } });
+    expect(await actions.setGoLive(C, "2027-01-04")).toEqual({ ok: false, error: "この操作は管理者だけが行えます" });
+  });
+
   it("DB の固定の拒否文だけを出し、それ以外のエラー文は出さない", async () => {
     rpc.mockResolvedValue({ data: null, error: { message: "担当外の顧客の作業時間は記録できません" } });
     expect(await actions.cancelWorkTime(C, C)).toEqual({ ok: false, error: "担当外の顧客の作業時間は記録できません" });

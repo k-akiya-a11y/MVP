@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { WORK_CATEGORIES } from "@/lib/kpi/load";
-import { cancelMonthlyClose, cancelWorkTime, recordMonthlyClose, recordWorkTime, type KpiActionResult } from "./actions";
+import { cancelMonthlyClose, cancelWorkTime, recordMonthlyClose, recordWorkTime, setGoLive, type KpiActionResult } from "./actions";
 
 function Message({ r }: { r: KpiActionResult | null }) {
   if (!r) return null;
@@ -67,6 +67,27 @@ export function CancelWorkTimeButton({ customerId, logId }: { customerId: string
       </button>
       {result && !result.ok && <span className="error"> {result.error}</span>}
     </>
+  );
+}
+
+/** 導入日（管理者だけ）。空にして保存すると未設定に戻す */
+export function GoLiveForm({ customerId, current }: { customerId: string; current: string | null }) {
+  const [pending, start] = useTransition();
+  const [result, setResult] = useState<KpiActionResult | null>(null);
+  const [value, setValue] = useState(current ?? "");
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        start(async () => setResult(await setGoLive(customerId, value)));
+      }}
+    >
+      <input type="date" value={value} onChange={(e) => setValue(e.target.value)} aria-label="導入日" />{" "}
+      <button type="submit" disabled={pending}>
+        導入日を保存する
+      </button>
+      {result && (result.ok ? <span> 保存しました（記録済みの作業時間の区分は変わりません）</span> : <span className="error"> {result.error}</span>)}
+    </form>
   );
 }
 

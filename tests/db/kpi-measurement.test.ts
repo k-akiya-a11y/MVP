@@ -65,6 +65,21 @@ describe("作業時間の記録", () => {
   });
 });
 
+describe("導入日", () => {
+  it("管理者だけが設定・解除でき、担当者は拒否される", async () => {
+    await as(STAFF_ID, async () => {
+      expect(await expectQueryError(client, "select public.set_customer_go_live($1, '2027-01-04')", [CUSTOMER_A])).toContain("管理者だけ");
+    });
+    await as(ADMIN_ID, async () => {
+      await client.query("select public.set_customer_go_live($1, '2027-01-04')", [CUSTOMER_A]);
+      expect((await client.query("select go_live_on::text as d from public.customers where id = $1", [CUSTOMER_A])).rows[0].d).toBe("2027-01-04");
+      await client.query("select public.set_customer_go_live($1, null)", [CUSTOMER_A]);
+      expect((await client.query("select go_live_on from public.customers where id = $1", [CUSTOMER_A])).rows[0].go_live_on).toBeNull();
+      expect(await expectQueryError(client, "select public.set_customer_go_live($1, '1999-01-01')", [CUSTOMER_A])).toContain("正しく");
+    });
+  });
+});
+
 describe("取り消しの応答", () => {
   it("担当外の記録と存在しない記録の取り消しは、同じ応答になる（存在や取消済みの状態を漏らさない）", async () => {
     await client.query("begin");
