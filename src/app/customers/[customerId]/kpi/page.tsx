@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { todayJst } from "@/lib/freee/admin";
 import { PHASE_LABEL, WORK_CATEGORIES, loadKpiPage, reductionPermille, type KpiPageData } from "@/lib/kpi/load";
 import { createUserClient } from "@/lib/supabase/server";
-import { CancelCloseButton, CancelWorkTimeButton, MonthlyCloseForm, WorkTimeForm } from "./forms";
+import { CancelCloseButton, CancelWorkTimeButton, GoLiveForm, MonthlyCloseForm, WorkTimeForm } from "./forms";
 
 export const dynamic = "force-dynamic";
 
@@ -38,6 +38,7 @@ export default async function KpiPage({ params }: { params: Promise<{ customerId
         <>
           <h2>作業時間を記録する</h2>
           <p className="note">導入日: {data.goLiveOn ?? "未設定（未設定のあいだは「導入日から決める」は導入前になります）"}</p>
+          {data.isAdmin && <GoLiveForm customerId={customerId} current={data.goLiveOn} />}
           <WorkTimeForm customerId={customerId} today={today} />
 
           <h2>KPI（直近12か月）</h2>

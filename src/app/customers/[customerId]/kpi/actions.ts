@@ -21,6 +21,8 @@ const KNOWN: [string, string][] = [
   ["完了日を正しく", "完了日を正しく入れてください（対象の月の初日以降、今日まで）"],
   ["すでに記録されています", "この月の完了日はすでに記録されています（直すときは先に取り消してください）"],
   ["すでに取り消されています", "この記録はすでに取り消されています"],
+  ["導入日を正しく", "導入日を正しく入れてください"],
+  ["顧客が見つかりません", "顧客が見つかりません"],
 ];
 const safe = (m: string) => KNOWN.find(([k]) => m.includes(k))?.[1] ?? "記録できませんでした。入力を確かめてやり直してください";
 
@@ -72,6 +74,18 @@ export async function recordMonthlyClose(customerId: string, targetMonth: string
     p_target_month: `${targetMonth}-01`,
     p_closed_on: closedOn,
   });
+  if (error) return { ok: false, error: safe(error.message) };
+  revalidatePath(`/customers/${customerId}/kpi`);
+  return { ok: true };
+}
+
+/** 導入日（管理者だけ）。空なら未設定に戻す。記録済みの作業時間の区分は変えない */
+export async function setGoLive(customerId: string, goLiveOn: string): Promise<KpiActionResult> {
+  if (!uuid.safeParse(customerId).success || (goLiveOn !== "" && !day.safeParse(goLiveOn).success)) {
+    return { ok: false, error: "導入日を正しく入れてください" };
+  }
+  const client = await createUserClient();
+  const { error } = await client.rpc("set_customer_go_live", { p_customer_id: customerId, p_go_live_on: goLiveOn || null });
   if (error) return { ok: false, error: safe(error.message) };
   revalidatePath(`/customers/${customerId}/kpi`);
   return { ok: true };
