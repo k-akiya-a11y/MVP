@@ -18,8 +18,19 @@ const GMAIL_ALLOWED = [`src${sep}lib${sep}google${sep}`, `src${sep}lib${sep}exec
 
 type Finding = { rule: string; match: string };
 
+// 送信メソッドへの、名前が静的に分かるアクセス（動的に組み立てた名前は対象外。レビューで見る）
+//   入れ物: messages / drafts を識別子または文字列のキー（["messages"]）で
+//   アクセス: .send / ?.send / ["send"] / ?.["send"]（' " ` のどれでも、空白・改行を挟んでも）
+const Q = "[\"'`]";
+const CONTAINER = `(?:\\b(?:messages|drafts)\\b|${Q}(?:messages|drafts)${Q}\\s*\\])`;
+const SEND_ACCESS = `(?:\\??\\.\\s*send\\b|(?:\\?\\.)?\\s*\\[\\s*${Q}send${Q}\\s*\\])`;
+const SEND_METHOD = new RegExp(`${CONTAINER}\\s*${SEND_ACCESS}`, "i");
+// 分割代入で取り出す書き方: const { send } = gmail.users.messages / const { send: s } = ...drafts
+const SEND_DESTRUCTURE = /\{[^{}]*\bsend\b[^{}]*\}\s*=\s*[^;\n]*\b(?:messages|drafts)\b/i;
+
 const SEND_RULES: [string, RegExp][] = [
-  ["Gmail の送信 API", /\b(messages|drafts)\s*\.\s*send\b/i],
+  ["Gmail の送信 API", SEND_METHOD],
+  ["Gmail の送信 API（分割代入）", SEND_DESTRUCTURE],
   ["Gmail の送信 API（REST）", /\/(messages|drafts)\/send\b/i],
   ["送信用の権限", /auth\/gmail\.send\b|https:\/\/mail\.google\.com\/?["'`\s]/i],
   ["メール送信のライブラリ", /\b(nodemailer|@sendgrid\/|smtp-client|emailjs|@aws-sdk\/client-ses|mailgun|postmark)\b/i],
@@ -83,6 +94,16 @@ describe("メールを送るコードが存在しない", () => {
     const cases: [string, string, string][] = [
       ["users.messages.send", lib, "await gmail.users.messages.send({ userId: 'me' })"],
       ["users.drafts.send", lib, "await gmail.users.drafts .send({ userId: 'me' })"],
+      ["オプショナルチェーン", lib, "await gmail.users.messages?.send({ userId: 'me' })"],
+      ["オプショナルチェーン（改行）", lib, "await gmail.users.drafts\n  ?.send({ userId: 'me' })"],
+      ["文字列のキー", lib, "await gmail.users.messages['send']({ userId: 'me' })"],
+      ["文字列のキー（二重引用符）", lib, 'await gmail.users.drafts["send"]({ userId: "me" })'],
+      ["文字列のキー（テンプレート）", lib, "await gmail.users.messages[`send`]({ userId: 'me' })"],
+      ["オプショナルチェーンと文字列のキー", lib, "await gmail.users.drafts?.[ 'send' ]({ userId: 'me' })"],
+      ["入れ物も文字列のキー", lib, "await gmail.users['messages'].send({ userId: 'me' })"],
+      ["入れ物も送信も文字列のキー", lib, 'await gmail["users"]["drafts"]?.["send"]({ userId: "me" })'],
+      ["分割代入", lib, "const { send } = gmail.users.messages;"],
+      ["分割代入（別名）", lib, "const { create, send: sendDraft } = gmail.users.drafts;"],
       ["REST の送信", lib, "fetch(`${BASE}/users/me/messages/send`)"],
       ["REST の下書き送信", lib, "fetch(BASE + '/users/me/drafts/send', { method: 'POST' })"],
       ["送信用の権限", lib, "const SCOPES = ['https://www.googleapis.com/auth/gmail.send'];"],
@@ -102,6 +123,8 @@ describe("メールを送るコードが存在しない", () => {
         findMailSendViolations(lib, "fetch('https://gmail.googleapis.com/gmail/v1/users/me/drafts', { method: 'POST' })"),
       ).toEqual([]);
       expect(findMailSendViolations(lib, "const SCOPES = ['https://www.googleapis.com/auth/gmail.compose'];")).toEqual([]);
+      expect(findMailSendViolations(lib, "await gmail.users.drafts?.['create']({ userId: 'me' })")).toEqual([]);
+      expect(findMailSendViolations(lib, "const { create, list } = gmail.users.drafts;")).toEqual([]);
     });
   });
 });
