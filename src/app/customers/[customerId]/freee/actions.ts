@@ -26,15 +26,15 @@ export async function setWalletFreeeSync(
     p_enabled: enabled,
   });
   if (error) {
-    // DB の拒否の文言は固定の日本語（set_wallet_freee_sync）。それ以外は出さない
-    const known = [
-      "管理者だけが設定できます",
-      "freee と接続していないため",
-      "freee の口座が見つかりません",
-      "freee の口座の種類",
-      "口座が見つかりません",
+    // DB の拒否文は、含まれる語で判別して固定の文言に置き換える（DB の文をそのまま出さない。付加情報が出ないように）
+    const known: [string, string][] = [
+      ["管理者だけが設定できます", "freee からの明細の取込は管理者だけが設定できます"],
+      ["freee と接続していないため", "freee と接続していないため、取込をオンにできません"],
+      ["freee の口座が見つかりません", "freee の口座が見つかりません（先にマスタを同期してください）"],
+      ["freee の口座の種類", "freee の口座の種類が、この口座の種類と合いません"],
+      ["口座が見つかりません", "口座が見つかりません"],
     ];
-    return { ok: false, error: known.some((k) => error.message.includes(k)) ? error.message : "設定を保存できませんでした" };
+    return { ok: false, error: known.find(([k]) => error.message.includes(k))?.[1] ?? "設定を保存できませんでした" };
   }
   revalidatePath(`/customers/${customerId}/freee`);
   return { ok: true };
