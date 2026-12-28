@@ -12,7 +12,7 @@ export function SyncButton({ customerId }: { customerId: string }) {
   return (
     <p>
       <button type="button" disabled={pending} onClick={() => start(async () => setResult(await syncFreeeNow(customerId)))}>
-        {pending ? "同期中…" : "今すぐ同期する（マスタ → 口座明細 → 過去仕訳。読み取りだけ）"}
+        {pending ? "同期中…" : "今すぐ同期する（マスタ → 口座明細 → 請求 → 過去仕訳。読み取りだけ）"}
       </button>{" "}
       {result &&
         (result.ok ? (

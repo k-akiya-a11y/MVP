@@ -78,6 +78,9 @@ describe("口座明細の同期", () => {
         return { inserted: rows.length, skipped: 0, suspected: 0 };
       },
       loadPastEntryState: vi.fn(),
+      loadPartnerKanaNames: vi.fn(),
+      loadOpenReceivableSourceIds: vi.fn(),
+      syncReceivables: vi.fn(),
       loadPartnerNames: vi.fn(),
       applyPastEntries: vi.fn(),
     };
