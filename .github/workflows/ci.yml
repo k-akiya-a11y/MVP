@@ -27,10 +27,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
+          # v5 以降は package.json に packageManager を書くと依存のキャッシュを自動で使う。今は書いていないが、書いても従来どおり使わない（キャッシュの汚染を避け、毎回 npm ci で入れる）
+          package-manager-cache: false
       - name: 版の記録（通常のログのみ・環境変数は出力しない）
         run: |
           echo "commit: $(git rev-parse HEAD)"
@@ -87,13 +89,15 @@ jobs:
       PG17_PG_DUMP: /usr/lib/postgresql/17/bin/pg_dump
       PG17_PG_RESTORE: /usr/lib/postgresql/17/bin/pg_restore
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # アップグレードテストが固定のベースラインのコミットを git から読むため、全履歴を取得する
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
+          # v5 以降は package.json に packageManager を書くと依存のキャッシュを自動で使う。今は書いていないが、書いても従来どおり使わない（キャッシュの汚染を避け、毎回 npm ci で入れる）
+          package-manager-cache: false
       # PG17 だけ。ランナーには PostgreSQL 16 しか入っていない前提で、17 のクライアントだけを公式 PGDG の apt リポジトリから入れる。
       # 信頼の根拠: 取得元は apt.postgresql.org（PostgreSQL 公式）、署名鍵は postgresql.org 配布のものをフィンガープリントで固定して検証し、
       # signed-by でこのリポジトリにだけ使う。サーバーは入れない（postgresql-client-17 のみ）。インストールはこの使い捨てランナー内に限る
